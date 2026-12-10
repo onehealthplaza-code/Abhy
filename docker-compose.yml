@@ -11,14 +11,23 @@ services:
     healthcheck: { test: ["CMD-SHELL", "pg_isready -U nexora"], interval: 5s, retries: 10 }
   redis:
     image: redis:7
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 10 }
   api:
     build: ./backend
     env_file: .env
-    environment:
+    environment: &backend_env
       DATABASE_URL: postgresql+psycopg://nexora:${POSTGRES_PASSWORD:-nexora}@db:5432/nexora
+      REDIS_URL: redis://redis:6379/0
     volumes: [storage:/data/storage]
-    depends_on: { db: { condition: service_healthy } }
+    depends_on: { db: { condition: service_healthy }, redis: { condition: service_healthy } }
     ports: ["8000:8000"]
+  worker:
+    # Scheduled jobs: abandoned-cart reminders, stale-order expiry, data-retention purge (every 15 min).
+    build: ./backend
+    env_file: .env
+    environment: *backend_env
+    command: ["python", "-m", "app.jobs", "all", "--loop", "900"]
+    depends_on: [api]
   web:
     build: ./frontend
     environment:

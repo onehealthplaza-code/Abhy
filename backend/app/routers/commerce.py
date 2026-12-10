@@ -5,7 +5,6 @@ import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -15,15 +14,18 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import (
     DownloadEvent, Entitlement, Order, OrderItem, OrderStatus, PriceOption, Product, ProductFile, Stage,
-    SupportTicket, User, utcnow,
+    Subscription, SupportTicket, User, utcnow,
 )
 from ..security import RateLimiter, client_ip, create_token, decode_token, get_current_user
 from ..serializers import file_out, order_out, product_card, ticket_out
-from ..services.payments import PaymentsNotConfigured, PaymentVerificationError, get_gateway, process_event
+from ..services import email as mail
+from ..services.payments import (
+    ACCESS_STATUSES, PaymentsNotConfigured, PaymentVerificationError, RetryLater, get_gateway, process_event_detailed,
+)
 from ..services.storage import StorageError, get_storage
 
 router = APIRouter(tags=["commerce"])
-download_limiter = RateLimiter(limit=30, window_seconds=600)
+download_limiter = RateLimiter(limit=30, window_seconds=600, name="download")
 
 
 class CheckoutItem(BaseModel):
@@ -51,6 +53,7 @@ def checkout(body: CheckoutIn, request: Request, user: User = Depends(get_curren
                   country=(body.country or user.country or None), campaign_code=body.campaign_code,
                   payment_provider=gateway.name, discount_cents=0)
     seen_products: set[int] = set()
+    interval: str | None = None
     currencies = set()
     for oid in ids:
         po = options.get(oid)
@@ -66,7 +69,13 @@ def checkout(body: CheckoutIn, request: Request, user: User = Depends(get_curren
         if product.id in seen_products:
             raise HTTPException(400, f"Choose one package of {product.title}")
         if po.billing_interval:
-            raise HTTPException(400, "Subscription checkout is not yet enabled")
+            if len(ids) > 1:
+                raise HTTPException(400, "A subscription must be checked out on its own")
+            if db.scalar(select(Subscription).where(Subscription.customer_id == user.id,
+                                                    Subscription.product_id == product.id,
+                                                    Subscription.status.in_(ACCESS_STATUSES))):
+                raise HTTPException(409, f"You already subscribe to {product.title}")
+            interval = po.billing_interval
         seen_products.add(product.id)
         currencies.add(po.currency)
         order.items.append(OrderItem(product_id=product.id, price_option_id=po.id,
@@ -78,12 +87,15 @@ def checkout(body: CheckoutIn, request: Request, user: User = Depends(get_curren
     order.subtotal_cents = sum(i.unit_price_cents * i.quantity for i in order.items)
     order.total_cents = order.subtotal_cents - order.discount_cents
     order.customer = user
+    if interval:
+        order.kind = "subscription_initial"
     db.add(order)
     db.flush()
     base = get_settings().public_base_url
     try:
         session_id, url = gateway.create_checkout_session(
-            order, f"{base}/checkout/success?order={order.number}", f"{base}/cart?canceled={order.number}")
+            order, f"{base}/checkout/success?order={order.number}", f"{base}/cart?canceled={order.number}",
+            interval=interval)
     except Exception as exc:  # gateway/network errors: keep a record, never mark paid
         order.status = OrderStatus.failed
         audit(db, user, "order.checkout_failed", "order", order.id, {"error": exc.__class__.__name__}, request)
@@ -105,9 +117,78 @@ async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
         raise HTTPException(503, "Payments not configured")
     except PaymentVerificationError as exc:
         raise HTTPException(400, str(exc))
-    outcome = process_event(db, event)
+    try:
+        outcome, order = process_event_detailed(db, event)
+    except RetryLater as exc:
+        db.rollback()
+        # Not recorded as processed: Stripe redelivers with backoff, by which time the related record exists.
+        raise HTTPException(409, f"Retry later: {exc}")
     db.commit()
+    if outcome in ("paid", "renewal_paid") and order is not None:
+        try:
+            mail.order_receipt(db, order)  # after commit: an email failure can never undo a confirmed payment
+        except Exception:  # noqa: BLE001 - logged in the outbox; never fail the webhook over email
+            db.rollback()
     return {"received": True, "outcome": outcome}
+
+
+# ---------------------------------------------------------------- subscriptions
+def _sub_out(s: Subscription, product: Product) -> dict:
+    return {"id": s.id, "product": {"id": product.id, "title": product.title, "slug": product.slug},
+            "status": s.status, "interval": s.interval, "amount_cents": s.amount_cents, "currency": s.currency,
+            "current_period_end": s.current_period_end.isoformat() if s.current_period_end else None,
+            "cancel_at_period_end": s.cancel_at_period_end, "has_access": s.status in ACCESS_STATUSES,
+            "created_at": s.created_at.isoformat()}
+
+
+@router.get("/api/account/subscriptions")
+def my_subscriptions(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    rows = db.execute(select(Subscription, Product).join(Product, Product.id == Subscription.product_id)
+                      .where(Subscription.customer_id == user.id).order_by(Subscription.created_at.desc())).all()
+    return [_sub_out(s, p) for s, p in rows]
+
+
+class CancelIn(BaseModel):
+    cancel: bool = True
+
+
+@router.post("/api/account/subscriptions/{sub_id}/cancel")
+def cancel_subscription(sub_id: int, body: CancelIn, request: Request, user: User = Depends(get_current_user),
+                        db: Session = Depends(get_db)):
+    """Cancel (or undo cancelling) at period end. Access continues until the paid period ends."""
+    sub = db.get(Subscription, sub_id)
+    if not sub or sub.customer_id != user.id:
+        raise HTTPException(404, "Subscription not found")
+    if sub.status in ("canceled", "incomplete_expired"):
+        raise HTTPException(409, "This subscription has already ended")
+    try:
+        result = get_gateway().set_cancel_at_period_end(sub.provider_subscription_id, body.cancel)
+    except PaymentsNotConfigured as exc:
+        raise HTTPException(503, str(exc))
+    except Exception:
+        raise HTTPException(502, "The payment provider could not update the subscription. Please try again.")
+    sub.cancel_at_period_end = result["cancel_at_period_end"]  # as reported by Stripe, not assumed
+    sub.status = result["status"]
+    audit(db, user, "subscription.cancel_at_period_end" if body.cancel else "subscription.resume",
+          "subscription", sub.id, request=request)
+    db.commit()
+    return _sub_out(sub, db.get(Product, sub.product_id))
+
+
+@router.post("/api/account/billing-portal")
+def billing_portal(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    sub = db.scalar(select(Subscription).where(Subscription.customer_id == user.id,
+                                               Subscription.provider_customer_id.is_not(None))
+                    .order_by(Subscription.created_at.desc()))
+    if not sub:
+        raise HTTPException(404, "No billing account yet; it is created with your first subscription")
+    try:
+        url = get_gateway().create_portal_session(sub.provider_customer_id, f"{get_settings().public_base_url}/account")
+    except PaymentsNotConfigured as exc:
+        raise HTTPException(503, str(exc))
+    except Exception:
+        raise HTTPException(502, "The billing portal is unavailable right now. Please try again.")
+    return {"url": url}
 
 
 # ---------------------------------------------------------------- customer account
@@ -165,13 +246,13 @@ def download(token: str, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(403, "Download not authorised")
     download_limiter.check(f"user:{user.id}")
     try:
-        path = get_storage().path_for(f.storage_key)
+        response = get_storage().response(f.storage_key, f.mime_type, f.filename, headers={
+            "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
     except StorageError:
         raise HTTPException(404, "File unavailable; please contact support")
     db.add(DownloadEvent(customer_id=user.id, file_id=f.id, ip=client_ip(request)))
     db.commit()
-    return FileResponse(path, media_type=f.mime_type, filename=f.filename,
-                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+    return response
 
 
 class TicketIn(BaseModel):

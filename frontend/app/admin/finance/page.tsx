@@ -7,7 +7,7 @@ import { compactMoney, date, label, money, pct } from "@/lib/format";
 import { useSession } from "@/lib/session";
 
 type S = Record<string, unknown> & { currency: string; includes_sample_data: boolean; daily: { date: string; net_sales_cents: number }[];
-  cash_flow_cents: { inflow: number; outflow: number; net: number }; subscription: { mrr_cents: number; arr_cents: number; note: string }; unconverted_cents_by_currency: Record<string, number> };
+  cash_flow_cents: { inflow: number; outflow: number; net: number }; subscription: { mrr_cents: number; arr_cents: number; note: string; active_subscriptions: number; past_due: number; mrr_cancelling_cents: number }; tax_collected_cents: number; unconverted_cents_by_currency: Record<string, number> };
 type Exp = { id: number; category: string; description: string; amount_cents: number; currency: string; incurred_on: string; is_forecast: boolean; is_sample: boolean; campaign_code: string | null };
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
@@ -45,7 +45,8 @@ export default function Finance() {
           <Stat label="Operating profit" value={money(n("operating_profit_cents"), cur)} /><Stat label="Net cash flow" value={money(s.cash_flow_cents.net, cur)} hint={`In ${compactMoney(s.cash_flow_cents.inflow, cur)} · out ${compactMoney(s.cash_flow_cents.outflow, cur)}`} />
           <Stat label="Customer acquisition cost" value={money(n("customer_acquisition_cost_cents"), cur)} hint="Marketing ÷ new customers" /><Stat label="Return on marketing" value={pct(n("return_on_marketing_pct"))} />
           <Stat label="Avg order value" value={money(n("average_order_value_cents"), cur)} /><Stat label="Checkout conversion" value={pct(n("checkout_conversion_pct"))} />
-          <Stat label="MRR / ARR" value={`${money(s.subscription.mrr_cents, cur)} / ${money(s.subscription.arr_cents, cur)}`} hint="Recurring billing not yet enabled" /><Stat label="Forecast expenses" value={money(n("forecast_expenses_cents"), cur)} hint="Not included in actuals" />
+          <Stat label="MRR / ARR" value={`${money(s.subscription.mrr_cents, cur)} / ${money(s.subscription.arr_cents, cur)}`} hint={`${s.subscription.active_subscriptions} active${s.subscription.past_due ? ` · ${s.subscription.past_due} past due` : ""}${s.subscription.mrr_cancelling_cents ? ` · ${money(s.subscription.mrr_cancelling_cents, cur)} MRR set to cancel` : ""}`} />
+          <Stat label="Tax collected" value={money(s.tax_collected_cents, cur)} hint="Held for remittance — not revenue" /><Stat label="Forecast expenses" value={money(n("forecast_expenses_cents"), cur)} hint="Not included in actuals" />
         </div>
         <Card className="mt-6" title="Daily net sales"><ColumnChart valueLabel={`Net sales (${cur})`} fmt={(v) => compactMoney(v, cur)} data={s.daily.map((d) => ({ label: new Date(d.date).toLocaleDateString("en-GB", { day: "numeric", month: "short" }), value: d.net_sales_cents }))} /></Card>
       </>}

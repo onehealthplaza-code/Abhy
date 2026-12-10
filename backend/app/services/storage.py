@@ -1,13 +1,22 @@
 """Private object storage. Files are stored outside any public web root and are only served
-through authorised, short-lived download tokens. The LocalStorage backend implements the same
-interface an S3/GCS backend would (put/open/delete by key) so it can be swapped in production."""
+through authorised, short-lived download tokens.
+
+Backends (STORAGE_BACKEND):
+- local: files under STORAGE_DIR, streamed by the API.
+- s3:    a private S3 (or S3-compatible) bucket; after the API has authorised a request it answers with a
+         redirect to a presigned URL valid for 60 seconds. The bucket itself must block public access.
+"""
 from __future__ import annotations
 
 import hashlib
 import re
 import secrets
+import tempfile
 from pathlib import Path
 from typing import BinaryIO
+from urllib.parse import quote
+
+from fastapi.responses import FileResponse, RedirectResponse, Response
 
 from ..config import get_settings
 
@@ -90,6 +99,88 @@ class LocalStorage:
     def delete(self, key: str) -> None:
         self._path(key).unlink(missing_ok=True)
 
+    def response(self, key: str, media_type: str, filename: str | None = None, inline: bool = False,
+                 headers: dict | None = None) -> Response:
+        return FileResponse(self.path_for(key), media_type=media_type, filename=filename, headers=headers,
+                            content_disposition_type="inline" if inline else "attachment")
 
-def get_storage() -> LocalStorage:
+
+def _validate_key(key: str) -> str:
+    if not key or key.startswith("/") or ".." in key.split("/"):
+        raise StorageError("Invalid storage key")
+    return key
+
+
+class S3Storage:
+    PRESIGN_SECONDS = 60
+
+    def __init__(self, client=None):
+        s = get_settings()
+        if not s.s3_bucket:
+            raise StorageError("S3 storage selected but S3_BUCKET is not set")
+        self.bucket = s.s3_bucket
+        if client is None:
+            import boto3  # credentials come from the standard AWS chain (env, instance/task role)
+
+            client = boto3.client("s3", region_name=s.s3_region, endpoint_url=s.s3_endpoint_url)
+        self.client = client
+
+    def put(self, prefix: str, filename: str, stream: BinaryIO, max_bytes: int) -> tuple[str, int, str]:
+        key = f"{prefix}/{secrets.token_hex(8)}-{safe_filename(filename)}"
+        digest = hashlib.sha256()
+        size = 0
+        with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as buf:  # enforce the cap before uploading
+            while chunk := stream.read(1024 * 1024):
+                size += len(chunk)
+                if size > max_bytes:
+                    raise StorageError("File exceeds the maximum upload size")
+                digest.update(chunk)
+                buf.write(chunk)
+            if size == 0:
+                raise StorageError("File is empty")
+            buf.seek(0)
+            self.client.upload_fileobj(buf, self.bucket, key, ExtraArgs={
+                "ServerSideEncryption": "AES256", "ContentType": mime_for(filename),
+                "Metadata": {"sha256": digest.hexdigest()}})
+        return key, size, digest.hexdigest()
+
+    def exists(self, key: str) -> bool:
+        try:
+            self.client.head_object(Bucket=self.bucket, Key=_validate_key(key))
+            return True
+        except Exception:  # botocore ClientError 404/403
+            return False
+
+    def delete(self, key: str) -> None:
+        self.client.delete_object(Bucket=self.bucket, Key=_validate_key(key))
+
+    def presigned_url(self, key: str, media_type: str, filename: str | None = None, inline: bool = False) -> str:
+        if not self.exists(key):
+            raise StorageError("File not found in storage")
+        params = {"Bucket": self.bucket, "Key": key, "ResponseContentType": media_type}
+        if filename:
+            disp = "inline" if inline else "attachment"
+            params["ResponseContentDisposition"] = f"{disp}; filename*=UTF-8''{quote(safe_filename(filename))}"
+        return self.client.generate_presigned_url("get_object", Params=params, ExpiresIn=self.PRESIGN_SECONDS)
+
+    def response(self, key: str, media_type: str, filename: str | None = None, inline: bool = False,
+                 headers: dict | None = None) -> Response:
+        url = self.presigned_url(key, media_type, filename, inline)
+        return RedirectResponse(url, status_code=302, headers={"Cache-Control": "private, no-store", **(headers or {})})
+
+
+_s3_singleton: S3Storage | None = None
+
+
+def get_storage() -> LocalStorage | S3Storage:
+    global _s3_singleton
+    if get_settings().storage_backend == "s3":
+        if _s3_singleton is None or _s3_singleton.bucket != get_settings().s3_bucket:
+            _s3_singleton = S3Storage()
+        return _s3_singleton
     return LocalStorage()
+
+
+def reset_storage() -> None:
+    global _s3_singleton
+    _s3_singleton = None

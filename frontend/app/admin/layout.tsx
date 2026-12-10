@@ -40,6 +40,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     if (loading) return;
     if (!session) router.replace(`/account/login?next=${encodeURIComponent(path)}`);
     else if (!session.is_staff) router.replace("/account");
+    else if (session.mfa_setup_required) { if (path !== "/admin/security") router.replace("/admin/security"); }
     else api<Status>("/api/admin/system/status").then(setStatus).catch(() => {});
   }, [loading, session, router, path]);
   if (!session?.is_staff) return <div className="grid min-h-screen place-items-center text-ink-3">Checking access…</div>;
@@ -49,7 +50,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         <div className="flex h-16 items-center border-b border-line px-5"><Link href="/admin"><Logo /></Link></div>
         <nav className="h-[calc(100vh-8rem)] overflow-y-auto px-3 py-4">
           {NAV.map((g) => {
-            const items = g.items.filter((i) => can(i.perm));
+            const items = session.mfa_setup_required ? [] : g.items.filter((i) => can(i.perm));
             if (!items.length) return null;
             return (<div key={g.group} className="mb-5"><p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-3">{g.group}</p>
               {items.map((i) => {
@@ -58,6 +59,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                   active ? "bg-brand-50 font-medium text-brand-700" : "text-ink-2 hover:bg-paper")}>{i.label}</Link>;
               })}</div>);
           })}
+          <div className="mb-5"><p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-3">Account</p>
+            <Link href="/admin/security" onClick={() => setOpen(false)} className={cx("block rounded-lg px-3 py-2 text-sm",
+              path === "/admin/security" ? "bg-brand-50 font-medium text-brand-700" : "text-ink-2 hover:bg-paper")}>My security</Link></div>
           <div className="mb-5"><p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-3">Storefront</p>
             <Link href="/" className="block rounded-lg px-3 py-2 text-sm text-ink-2 hover:bg-paper">View marketplace ↗</Link></div>
         </nav>
@@ -80,7 +84,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             </>}
           </div>
         </header>
-        <main className="mx-auto max-w-7xl px-4 py-8 sm:px-8">{children}</main>
+        <main className="mx-auto max-w-7xl px-4 py-8 sm:px-8">
+          {session.mfa_setup_required && <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Set up two-factor authentication to unlock the Command Center. This is required for all staff accounts.</div>}
+          {session.mfa_setup_required && path !== "/admin/security" ? null : children}</main>
       </div>
     </div>
   );

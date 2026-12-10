@@ -5,7 +5,6 @@ import calendar as cal
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, HttpUrl
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -200,7 +199,7 @@ def asset_file(asset_id: int, user: User = Depends(require("products:read")), db
     if not a or not a.storage_key:
         raise HTTPException(404, "No file")
     try:
-        return FileResponse(get_storage().path_for(a.storage_key), media_type=a.mime_type)
+        return get_storage().response(a.storage_key, a.mime_type, inline=True)
     except StorageError:
         raise HTTPException(404, "No file")
 

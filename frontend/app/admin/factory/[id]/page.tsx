@@ -210,14 +210,15 @@ function FilesPanel({ p, onDone, canWrite }: { p: Product; onDone: () => void; c
 }
 
 function PricingPanel({ p, onDone, canWrite }: { p: Product; onDone: () => void; canWrite: boolean }) {
-  const blank = { name: "", description: "", license_type: "personal", price: "", promo: "", currency: "USD", is_active: true };
+  const blank = { name: "", description: "", license_type: "personal", price: "", promo: "", currency: "USD", is_active: true, interval: "" };
   const [f, setF] = useState(blank);
   const [editing, setEditing] = useState<number | null>(null);
   const [err, setErr] = useState<unknown>(null);
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(null);
     const body = { name: f.name, description: f.description, license_type: f.license_type, price_cents: Math.round(Number(f.price) * 100),
-      promo_price_cents: f.promo ? Math.round(Number(f.promo) * 100) : null, currency: f.currency, is_active: f.is_active };
+      promo_price_cents: f.promo ? Math.round(Number(f.promo) * 100) : null, currency: f.currency, is_active: f.is_active,
+      billing_interval: f.interval || null };
     try {
       await api(`/api/admin/products/${p.id}/prices${editing ? `/${editing}` : ""}`, { method: editing ? "PUT" : "POST", json: body });
       setF(blank); setEditing(null); onDone();
@@ -226,12 +227,13 @@ function PricingPanel({ p, onDone, canWrite }: { p: Product; onDone: () => void;
   return (
     <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
       <Card title="Packages & licences">
-        <Table head={["Package", "Licence", "Price", "Promo", "Status", ""]} empty={!p.price_options.length}>
+        <Table head={["Package", "Licence", "Billing", "Price", "Promo", "Status", ""]} empty={!p.price_options.length}>
           {p.price_options.map((o) => <tr key={o.id}><td className="px-3 py-2 font-medium">{o.name}</td><td className="px-3 py-2 capitalize">{o.license_type}</td>
+            <td className="px-3 py-2">{o.billing_interval ? `Every ${o.billing_interval}` : "One-time"}</td>
             <td className="num px-3 py-2">{money(o.price_cents, o.currency)}</td><td className="num px-3 py-2">{o.promo_price_cents ? money(o.promo_price_cents, o.currency) : "—"}</td>
             <td className="px-3 py-2"><StatusBadge status={o.is_active ? "active" : "ended"} /></td>
             <td className="px-3 py-2 text-right">{canWrite && <button className="text-xs text-brand-700 hover:underline" onClick={() => { setEditing(o.id);
-              setF({ name: o.name, description: o.description, license_type: o.license_type, price: String(o.price_cents / 100), promo: o.promo_price_cents ? String(o.promo_price_cents / 100) : "", currency: o.currency, is_active: o.is_active }); }}>Edit</button>}</td></tr>)}
+              setF({ name: o.name, description: o.description, license_type: o.license_type, price: String(o.price_cents / 100), promo: o.promo_price_cents ? String(o.promo_price_cents / 100) : "", currency: o.currency, is_active: o.is_active, interval: o.billing_interval || "" }); }}>Edit</button>}</td></tr>)}
         </Table>
       </Card>
       {canWrite && <Card title={editing ? "Edit package" : "Add package"}><form onSubmit={submit} className="space-y-3">
@@ -240,6 +242,8 @@ function PricingPanel({ p, onDone, canWrite }: { p: Product; onDone: () => void;
           {["personal", "commercial", "team", "enterprise", "extended"].map((l) => <option key={l} value={l}>{label(l)}</option>)}</Select></Field>
         <div className="grid grid-cols-2 gap-3"><Field label="Price"><Input required type="number" min={0} step="0.01" value={f.price} onChange={(e) => setF({ ...f, price: e.target.value })} /></Field>
           <Field label="Currency"><Input required maxLength={3} value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value.toUpperCase() })} /></Field></div>
+        <Field label="Billing" hint="Subscriptions renew automatically through Stripe Billing until the customer cancels."><Select value={f.interval} onChange={(e) => setF({ ...f, interval: e.target.value })}>
+          <option value="">One-time purchase</option><option value="month">Subscription — monthly</option><option value="year">Subscription — yearly</option></Select></Field>
         <Field label="Promotional price (optional)"><Input type="number" min={0} step="0.01" value={f.promo} onChange={(e) => setF({ ...f, promo: e.target.value })} /></Field>
         <Field label="Description"><Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.is_active} onChange={(e) => setF({ ...f, is_active: e.target.checked })} className="accent-brand-600" />Available for sale</label>

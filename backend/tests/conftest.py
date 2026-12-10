@@ -30,7 +30,7 @@ reset_engine()
 from app import models  # noqa: E402,F401
 from app.main import create_app  # noqa: E402
 from app.models import Role, User  # noqa: E402
-from app.security import hash_password, login_limiter  # noqa: E402
+from app.security import hash_password, reset_all_limiters  # noqa: E402
 from app.services.ai.agents import ensure_agents  # noqa: E402
 from app.services.ai.provider import set_provider_override  # noqa: E402
 
@@ -53,7 +53,7 @@ def clean_db():
         conn.execute(text(f"TRUNCATE {names} RESTART IDENTITY CASCADE"))
     with SessionLocal() as db:
         ensure_agents(db)
-    login_limiter.reset()
+    reset_all_limiters()
     set_provider_override(None)
     yield
     set_provider_override(None)

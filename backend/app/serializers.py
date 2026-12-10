@@ -11,6 +11,7 @@ def user_out(u: User) -> dict:
         "id": u.id, "email": u.email, "full_name": u.full_name, "role": u.role.value, "is_active": u.is_active,
         "country": u.country, "created_at": u.created_at.isoformat(), "is_sample": u.is_sample,
         "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
+        "mfa_enabled": bool(u.mfa_enabled),
     }
 
 
@@ -109,6 +110,7 @@ def order_out(o: Order, include_customer: bool = False) -> dict:
         "id": o.id, "number": o.number, "status": o.status.value, "currency": o.currency,
         "subtotal_cents": o.subtotal_cents, "discount_cents": o.discount_cents, "total_cents": o.total_cents,
         "refunded_cents": o.refunded_cents, "fee_cents": o.fee_cents, "country": o.country,
+        "tax_cents": o.tax_cents or 0, "kind": o.kind or "one_time",
         "campaign_code": o.campaign_code, "created_at": o.created_at.isoformat(),
         "paid_at": o.paid_at.isoformat() if o.paid_at else None, "is_sample": o.is_sample,
         "items": [

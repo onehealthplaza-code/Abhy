@@ -17,12 +17,13 @@ export type ProductPublic = ProductCard & {
   reviews: { id: number; rating: number; title: string; body: string; verified_purchase: boolean; author: string; created_at: string }[];
   related: (ProductCard & { relation: string })[];
 };
-export type User = { id: number; email: string; full_name: string; role: string; is_active: boolean; country: string | null; created_at: string; is_sample: boolean; last_login_at: string | null };
-export type Session = { user: User; permissions: string[]; is_staff: boolean };
+export type User = { id: number; email: string; full_name: string; role: string; is_active: boolean; country: string | null; created_at: string; is_sample: boolean; last_login_at: string | null; mfa_enabled: boolean };
+export type Session = { user: User; permissions: string[]; is_staff: boolean; mfa_setup_required: boolean };
+export type LoginResult = (Session & { access_token: string }) | { mfa_required: true; mfa_token: string };
 export type Order = {
   id: number; number: string; status: string; currency: string; subtotal_cents: number; discount_cents: number;
   total_cents: number; refunded_cents: number; fee_cents: number; country: string | null; campaign_code: string | null;
-  created_at: string; paid_at: string | null; is_sample: boolean;
+  created_at: string; paid_at: string | null; is_sample: boolean; tax_cents: number; kind: string;
   items: { product_id: number; title: string; license_type: string; unit_price_cents: number; quantity: number }[];
   customer?: { id: number; email: string; full_name: string };
 };

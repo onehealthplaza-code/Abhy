@@ -46,6 +46,36 @@ class Settings:
     ai_cost_in_per_m: float = field(default_factory=lambda: float(_env("AI_COST_IN_PER_M", "0.40")))
     ai_cost_out_per_m: float = field(default_factory=lambda: float(_env("AI_COST_OUT_PER_M", "1.60")))
 
+    # Infrastructure
+    redis_url: str | None = field(default_factory=lambda: _env("REDIS_URL"))
+    storage_backend: str = field(default_factory=lambda: _env("STORAGE_BACKEND", "local"))  # local | s3
+    s3_bucket: str | None = field(default_factory=lambda: _env("S3_BUCKET"))
+    s3_region: str | None = field(default_factory=lambda: _env("S3_REGION"))
+    s3_endpoint_url: str | None = field(default_factory=lambda: _env("S3_ENDPOINT_URL"))  # for R2 / MinIO / GCS interop
+    sentry_dsn: str | None = field(default_factory=lambda: _env("SENTRY_DSN"))
+    log_format: str = field(default_factory=lambda: _env("LOG_FORMAT", "text"))  # text | json
+
+    # Email (SMTP). Without SMTP_HOST, emails are recorded in the outbox as not_configured.
+    smtp_host: str | None = field(default_factory=lambda: _env("SMTP_HOST"))
+    smtp_port: int = field(default_factory=lambda: int(_env("SMTP_PORT", "587")))
+    smtp_user: str | None = field(default_factory=lambda: _env("SMTP_USER"))
+    smtp_password: str | None = field(default_factory=lambda: _env("SMTP_PASSWORD"))
+    smtp_starttls: bool = field(default_factory=lambda: _env("SMTP_STARTTLS", "true") == "true")
+    email_from: str = field(default_factory=lambda: _env("EMAIL_FROM", "NEXORA AI <no-reply@example.com>"))
+
+    # Security policy
+    require_staff_mfa: bool = field(
+        default_factory=lambda: _env("REQUIRE_STAFF_MFA", "true" if _env("NEXORA_ENV") == "production" else "false") == "true"
+    )
+    password_reset_minutes: int = field(default_factory=lambda: int(_env("PASSWORD_RESET_MINUTES", "30")))
+
+    # Stripe Tax: set true once Stripe Tax is activated and registrations are configured in your Stripe account.
+    stripe_automatic_tax: bool = field(default_factory=lambda: _env("STRIPE_AUTOMATIC_TAX", "false") == "true")
+
+    @property
+    def email_configured(self) -> bool:
+        return bool(self.smtp_host)
+
     @property
     def is_production(self) -> bool:
         return self.env == "production"
@@ -64,6 +94,10 @@ class Settings:
             problems.append("NEXORA_SECRET_KEY must be a random value of at least 32 characters")
         if not self.payments_configured:
             problems.append("STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET are required to accept orders")
+        if self.storage_backend == "s3" and not self.s3_bucket:
+            problems.append("S3_BUCKET is required when STORAGE_BACKEND=s3")
+        if not self.redis_url:
+            problems.append("REDIS_URL is required in production so rate limits are shared across instances")
         return problems
 
 

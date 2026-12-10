@@ -14,7 +14,7 @@ from ..audit import audit
 from ..config import get_settings
 from ..db import get_db
 from ..models import (
-    AgentRun, Brand, Category, PriceOption, Product, ProductFile, ProductRelation, ProductVersion, Stage, User,
+    AgentRun, Brand, Category, PriceOption, Product, ProductFile, ProductRelation, ProductVersion, Stage, Subscription, User,
     WorkflowEvent, Workspace,
 )
 from ..security import require
@@ -302,6 +302,7 @@ class PriceIn(BaseModel):
     promo_price_cents: int | None = Field(default=None, ge=0)
     promo_ends_at: datetime | None = None
     currency: str = Field(default="USD", pattern="^[A-Z]{3}$")
+    billing_interval: str | None = Field(default=None, pattern="^(month|year)$")  # None = one-time purchase
     is_active: bool = True
 
 
@@ -327,6 +328,9 @@ def update_price(product_id: int, price_id: int, body: PriceIn, request: Request
         raise HTTPException(404, "Price option not found")
     if body.promo_price_cents is not None and body.promo_price_cents >= body.price_cents:
         raise HTTPException(400, "Promotional price must be lower than the regular price")
+    if body.billing_interval != po.billing_interval and db.scalar(
+            select(Subscription.id).where(Subscription.price_option_id == po.id).limit(1)):
+        raise HTTPException(409, "Customers already subscribe to this package; create a new package instead of changing its billing period")
     before = price_out(po)
     for k, v in body.model_dump().items():
         setattr(po, k, v)

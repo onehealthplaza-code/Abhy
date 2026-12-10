@@ -96,6 +96,10 @@ class User(TimestampMixin, Base):
     marketing_opt_in: Mapped[bool] = mapped_column(Boolean, default=False)
     is_sample: Mapped[bool] = mapped_column(Boolean, default=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    mfa_secret_enc: Mapped[str | None] = mapped_column(String(300))  # TOTP secret, encrypted at rest
+    mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # tokens issued before this moment are rejected (password reset / change, MFA reset)
+    tokens_valid_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AuditLog(Base):
@@ -318,6 +322,10 @@ class Order(TimestampMixin, Base):
     total_cents: Mapped[int] = mapped_column(Integer, default=0)
     fee_cents: Mapped[int] = mapped_column(Integer, default=0)
     refunded_cents: Mapped[int] = mapped_column(Integer, default=0)
+    tax_cents: Mapped[int] = mapped_column(Integer, default=0)  # collected on top of total via Stripe Tax; remitted, not revenue
+    kind: Mapped[str] = mapped_column(String(30), default="one_time")  # one_time | subscription_initial | subscription_renewal
+    subscription_id: Mapped[int | None] = mapped_column(ForeignKey("subscriptions.id"))
+    recovery_email_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     country: Mapped[str | None] = mapped_column(String(2))
     campaign_code: Mapped[str | None] = mapped_column(String(60))
     payment_provider: Mapped[str | None] = mapped_column(String(30))
@@ -351,10 +359,80 @@ class Entitlement(Base):
     customer_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"))
+    subscription_id: Mapped[int | None] = mapped_column(ForeignKey("subscriptions.id"))
     license_type: Mapped[str] = mapped_column(String(40))
     granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (UniqueConstraint("order_id", "product_id"),)
+
+
+class Subscription(TimestampMixin, Base):
+    """A recurring Stripe Billing subscription. Access lasts while status is active/trialing/past_due."""
+
+    __tablename__ = "subscriptions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    product_id: Mapped[int] = mapped_column(ForeignKey("products.id"))
+    price_option_id: Mapped[int | None] = mapped_column(ForeignKey("price_options.id"))
+    provider_subscription_id: Mapped[str] = mapped_column(String(255), unique=True)
+    provider_customer_id: Mapped[str | None] = mapped_column(String(255), index=True)
+    status: Mapped[str] = mapped_column(String(30))  # active | trialing | past_due | canceled | unpaid | incomplete
+    interval: Mapped[str] = mapped_column(String(10))  # month | year
+    amount_cents: Mapped[int] = mapped_column(Integer)
+    currency: Mapped[str] = mapped_column(String(3))
+    current_period_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, default=False)
+    canceled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_sample: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)  # sha256 of the emailed token
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class EmailMessage(Base):
+    """Outbox: every email the platform attempts, with its delivery outcome."""
+
+    __tablename__ = "email_messages"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    to_email: Mapped[str] = mapped_column(String(320), index=True)
+    kind: Mapped[str] = mapped_column(String(40), index=True)  # receipt | password_reset | newsletter_confirm | cart_recovery | ...
+    subject: Mapped[str] = mapped_column(String(300))
+    body_text: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20))  # sent | failed | not_configured
+    error: Mapped[str] = mapped_column(Text, default="")
+    related_type: Mapped[str | None] = mapped_column(String(30))
+    related_id: Mapped[str | None] = mapped_column(String(50))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class PolicyDocument(TimestampMixin, Base):
+    """Approved help-centre and policy text: the only non-product source the support assistant may use."""
+
+    __tablename__ = "policy_documents"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    slug: Mapped[str] = mapped_column(String(140), unique=True)
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
+class JobRun(Base):
+    __tablename__ = "job_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job: Mapped[str] = mapped_column(String(60), index=True)
+    status: Mapped[str] = mapped_column(String(20))  # completed | failed
+    result: Mapped[dict] = mapped_column(JSON, default=dict)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DownloadEvent(Base):
@@ -399,6 +477,9 @@ class NewsletterSubscriber(Base):
     email: Mapped[str] = mapped_column(String(320), unique=True)
     source: Mapped[str] = mapped_column(String(60), default="homepage")
     confirmed: Mapped[bool] = mapped_column(Boolean, default=False)
+    confirm_token_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    unsubscribed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

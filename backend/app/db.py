@@ -48,6 +48,13 @@ def get_db() -> Iterator[Session]:
 
 
 def init_db() -> None:
-    from . import models  # noqa: F401  (register tables)
+    """Bring the schema to the latest migration (used by seed and deploy)."""
+    from pathlib import Path
 
-    Base.metadata.create_all(get_engine())
+    from alembic import command
+    from alembic.config import Config
+
+    root = Path(__file__).resolve().parents[1]
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "migrations"))
+    command.upgrade(cfg, "head")

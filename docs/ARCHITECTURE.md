@@ -172,7 +172,10 @@ Only the CEO can create or modify CEO accounts. Nobody can change their own role
 | 007 | **In-process rate limiter** for MVP | Zero dependencies. Multi-instance deployments must switch to Redis (already in docker-compose). |
 | 008 | **Private local storage behind a storage interface** | Same `put/path_for/delete` contract as S3/GCS; files are only served through authorised endpoints. |
 | 009 | **Computed, not generated, executive answers** | The assistant maps questions to SQL-backed analyses, so it cannot invent figures. An LLM may later phrase answers, but only from the computed rows. |
-| 010 | **`create_all` schema creation in MVP** | Fast iteration. Alembic migrations are required before the first production deploy (see STATUS.md). |
+| 010 | **Alembic migrations** (superseded `create_all` in milestone 2) | Every schema change is a reviewed migration; a test asserts migrations reproduce the models exactly. |
+| 011 | **Payment provider is the source of truth for subscriptions** | Access, MRR and renewals come only from signed Stripe events; out-of-order events are retried (409), never guessed. |
+| 012 | **Support assistant is retrieval-grounded and action-free** | Answers only from published pages and public listing text, must cite sources, and hands refunds/cancellations to humans. |
+| 013 | **Email outbox records real delivery outcome** | `sent` / `failed` / `not_configured` — the system never claims an email was sent when it wasn't. |
 | 011 | Vector search deferred | No retrieval workload exists yet; pgvector on the same PostgreSQL is the planned path when the support assistant and RAG over product docs ship. |
 
 ---

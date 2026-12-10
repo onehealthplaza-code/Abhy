@@ -49,6 +49,7 @@ export function SampleBadge() {
 const statusTone: Record<string, string> = {
   paid: "green", published: "green", approved: "green", resolved: "green", completed: "green", applied: "green", active: "green", accepted: "green",
   pending: "amber", awaiting_approval: "amber", approval: "amber", open: "blue", unreviewed: "amber", draft: "gray",
+  sent: "green", trialing: "green", not_configured: "amber", past_due: "amber", running: "blue", unpaid: "red", incomplete_expired: "gray",
   failed: "red", rejected: "red", blocked: "red", refunded: "violet", canceled: "gray", archived: "gray", discarded: "gray", ended: "gray",
 };
 export function StatusBadge({ status }: { status: string }) {

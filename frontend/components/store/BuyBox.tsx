@@ -23,9 +23,9 @@ export function BuyBox({ p }: { p: ProductPublic }) {
           <label key={o.id} className={`flex cursor-pointer items-start gap-3 rounded-xl border p-4 transition-colors ${selected === o.id ? "border-brand-500 bg-brand-50/60 ring-1 ring-brand-500" : "border-line hover:border-ink-3/40"}`}>
             <input type="radio" name="license" className="mt-1 accent-brand-600" checked={selected === o.id} onChange={() => setSelected(o.id)} />
             <span className="flex-1"><span className="flex justify-between gap-3"><span className="font-medium">{o.name}</span>
-              <span className="num font-semibold">{money(o.effective_price_cents, o.currency)}
+              <span className="num font-semibold">{money(o.effective_price_cents, o.currency)}{o.billing_interval && <span className="text-sm font-normal text-ink-3"> / {o.billing_interval}</span>}
                 {o.effective_price_cents < o.price_cents && <span className="ml-2 text-sm font-normal text-ink-3 line-through">{money(o.price_cents, o.currency)}</span>}</span></span>
-              <span className="mt-0.5 block text-xs capitalize text-ink-3">{o.license_type} licence{o.description && ` · ${o.description}`}</span></span>
+              <span className="mt-0.5 block text-xs capitalize text-ink-3">{o.billing_interval ? `Subscription · renews every ${o.billing_interval} · cancel any time` : `${o.license_type} licence`}{o.description && ` · ${o.description}`}</span></span>
           </label>))}
       </fieldset>
       {p.is_sample ? (
@@ -36,7 +36,7 @@ export function BuyBox({ p }: { p: ProductPublic }) {
           <button onClick={() => add(false)} className="h-12 rounded-lg border border-line font-semibold hover:bg-paper">Add to cart</button>
         </div>)}
       <ul className="mt-5 space-y-1.5 text-xs text-ink-3">
-        <li>✓ Secure checkout processed by Stripe</li><li>✓ Instant access in your library after payment is confirmed</li><li>✓ 14-day refund requests reviewed by our team</li>
+        <li>✓ Secure checkout processed by Stripe</li><li>✓ Instant access in your library after payment is confirmed</li><li>✓ Refund requests reviewed by our team (see <a href="/help" className="underline">Help</a>)</li><li>Taxes, where applicable, are shown at checkout</li>
       </ul>
     </div>
   );

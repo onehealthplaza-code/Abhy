@@ -1,8 +1,11 @@
 """Public marketplace API: catalog browsing, product pages, previews, newsletter, reviews."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse
+import hashlib
+import hmac
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
@@ -10,10 +13,12 @@ from sqlalchemy.orm import Session, selectinload
 from ..config import get_settings
 from ..db import get_db
 from ..models import (
-    Category, Entitlement, NewsletterSubscriber, Order, OrderItem, OrderStatus, PriceOption, Product, ProductFile,
-    ProductRelation, Review, Stage, User, Workspace,
+    Category, Entitlement, NewsletterSubscriber, Order, PolicyDocument, OrderItem, OrderStatus, PriceOption, Product, ProductFile,
+    ProductRelation, Review, Stage, User, Workspace, utcnow,
 )
-from ..security import get_current_user
+from ..security import RateLimiter, client_ip, get_current_user, get_optional_user
+from ..services import email as mail
+from ..services import support
 from ..serializers import category_out, product_card, product_public
 from ..services.storage import StorageError, get_storage
 
@@ -175,13 +180,11 @@ def preview_file(file_id: int, db: Session = Depends(get_db)):
     product = db.get(Product, f.product_id)
     if not product or product.stage != Stage.published:
         raise HTTPException(404, "Preview not found")
+    inline = f.mime_type.startswith("image/") or f.mime_type == "application/pdf"
     try:
-        path = get_storage().path_for(f.storage_key)
+        return get_storage().response(f.storage_key, f.mime_type, f.filename, inline=inline)
     except StorageError:
         raise HTTPException(404, "Preview not found")
-    inline = f.mime_type.startswith("image/") or f.mime_type == "application/pdf"
-    return FileResponse(path, media_type=f.mime_type, filename=f.filename,
-                        content_disposition_type="inline" if inline else "attachment")
 
 
 class NewsletterIn(BaseModel):
@@ -189,14 +192,62 @@ class NewsletterIn(BaseModel):
     source: str = Field(default="homepage", max_length=60)
 
 
+newsletter_limiter = RateLimiter(limit=5, window_seconds=3600, name="newsletter")
+
+
 @router.post("/newsletter", status_code=201)
-def newsletter(body: NewsletterIn, db: Session = Depends(get_db)):
+def newsletter(body: NewsletterIn, request: Request, db: Session = Depends(get_db)):
+    """Double opt-in: the address is only mailed after the owner clicks the confirmation link."""
     email = body.email.lower()
-    if not db.scalar(select(NewsletterSubscriber).where(NewsletterSubscriber.email == email)):
-        db.add(NewsletterSubscriber(email=email, source=body.source))
+    newsletter_limiter.check(client_ip(request))
+    sub = db.scalar(select(NewsletterSubscriber).where(NewsletterSubscriber.email == email))
+    if sub is None:
+        sub = NewsletterSubscriber(email=email, source=body.source)
+        db.add(sub)
+    if not sub.confirmed or sub.unsubscribed_at is not None:
+        token = secrets.token_urlsafe(24)
+        sub.confirm_token_hash = hashlib.sha256(token.encode()).hexdigest()
         db.commit()
+        mail.newsletter_confirm(db, email, token)
     # Same response whether or not the address exists, to avoid leaking subscriber lists.
     return {"ok": True, "message": "Thanks! Please confirm your subscription from the email we send you."}
+
+
+class TokenIn(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+
+
+@router.post("/newsletter/confirm")
+def newsletter_confirm(body: TokenIn, db: Session = Depends(get_db)):
+    sub = db.scalar(select(NewsletterSubscriber).where(
+        NewsletterSubscriber.confirm_token_hash == hashlib.sha256(body.token.encode()).hexdigest()))
+    if not sub:
+        raise HTTPException(400, "This confirmation link is invalid or was already used")
+    sub.confirmed, sub.confirmed_at, sub.unsubscribed_at, sub.confirm_token_hash = True, utcnow(), None, None
+    db.commit()
+    return {"ok": True, "message": "Subscription confirmed."}
+
+
+class UnsubIn(BaseModel):
+    email: str = Field(min_length=3, max_length=320)
+    sig: str = Field(min_length=32, max_length=32)
+
+
+@router.post("/newsletter/unsubscribe")
+def newsletter_unsubscribe(body: UnsubIn, db: Session = Depends(get_db)):
+    """Works without signing in (link from any marketing email). Also turns off cart reminders."""
+    email = body.email.lower()
+    if not hmac.compare_digest(body.sig, mail.unsubscribe_sig(email)):
+        raise HTTPException(400, "This unsubscribe link is invalid")
+    sub = db.scalar(select(NewsletterSubscriber).where(NewsletterSubscriber.email == email))
+    if sub and sub.unsubscribed_at is None:
+        sub.unsubscribed_at = utcnow()
+        sub.confirmed = False
+    user = db.scalar(select(User).where(func.lower(User.email) == email))
+    if user:
+        user.marketing_opt_in = False
+    db.commit()
+    return {"ok": True, "message": "You are unsubscribed from NEXORA AI marketing emails."}
 
 
 class ReviewIn(BaseModel):
@@ -220,3 +271,32 @@ def create_review(slug: str, body: ReviewIn, user: User = Depends(get_current_us
                   body=body.body.strip(), verified_purchase=True))
     db.commit()
     return {"ok": True, "message": "Thank you. Your review will appear once moderated."}
+
+
+# ---------------------------------------------------------------- help centre & support assistant
+support_limiter = RateLimiter(limit=20, window_seconds=600, name="support")
+
+
+class SupportAskIn(BaseModel):
+    question: str = Field(min_length=3, max_length=1000)
+
+
+@router.post("/support/ask")
+def support_ask(body: SupportAskIn, request: Request, user: User | None = Depends(get_optional_user),
+                db: Session = Depends(get_db)):
+    support_limiter.check(client_ip(request))
+    return support.answer(db, body.question, user.id if user else None)
+
+
+@router.get("/policies")
+def list_policies(db: Session = Depends(get_db)):
+    docs = db.scalars(select(PolicyDocument).where(PolicyDocument.is_published.is_(True)).order_by(PolicyDocument.title))
+    return [{"slug": d.slug, "title": d.title, "updated_at": d.updated_at.isoformat()} for d in docs]
+
+
+@router.get("/policies/{slug}")
+def get_policy(slug: str, db: Session = Depends(get_db)):
+    d = db.scalar(select(PolicyDocument).where(PolicyDocument.slug == slug, PolicyDocument.is_published.is_(True)))
+    if not d:
+        raise HTTPException(404, "Page not found")
+    return {"slug": d.slug, "title": d.title, "body": d.body, "updated_at": d.updated_at.isoformat()}

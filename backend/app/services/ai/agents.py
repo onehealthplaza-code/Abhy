@@ -74,8 +74,10 @@ AGENTS: list[dict] = [
     },
     {
         "key": "customer_support", "name": "Customer Support Agent",
-        "objective": "Answer customer questions using only approved product documentation and published policies.",
-        "data_sources": ["published product listings", "company policies"], "permissions": ["read:products (published)"], "requires_approval": True,
+        "objective": "Answer customer questions using only published product listings and published help-centre policies. "
+                     "Cannot take actions (no refunds, no account changes); refers those to a support ticket.",
+        "data_sources": ["published product listings", "published policies"], "permissions": ["read:products (published)", "read:policies (published)"],
+        "requires_approval": False,
     },
     {
         "key": "financial_analyst", "name": "Financial Analyst Agent",
@@ -224,6 +226,51 @@ def month_spend_microusd(db: Session, agent_key: str) -> int:
     )
 
 
+def run_agent_prompt(db: Session, agent_key: str, task: str, system_extra: str, prompt: str, schema: dict,
+                     actor_id: int | None, product_id: int | None = None, input: dict | None = None,
+                     ok_status: str = "completed") -> AgentRun:
+    """Run one guarded model call for an agent: enabled check, daily run limit, monthly budget, schema check,
+    and a logged AgentRun with tokens/cost/duration. Never raises for model problems: read run.status."""
+    agent = db.get(AgentDefinition, agent_key)
+    run = AgentRun(agent_key=agent_key, product_id=product_id, task=task, created_by=actor_id, input=input or {},
+                   status="failed")
+    if agent is None or not agent.enabled:
+        run.status, run.error = "blocked", f"Agent {agent_key} is disabled"
+        if agent is not None:
+            db.add(run)
+            db.commit()
+        return run
+    since = utcnow() - timedelta(days=1)
+    runs_today = db.scalar(
+        select(func.count()).select_from(AgentRun).where(AgentRun.agent_key == agent.key, AgentRun.created_at >= since)
+    )
+    db.add(run)
+    if runs_today >= agent.max_runs_per_day:
+        run.status, run.error = "blocked", "Daily run limit reached"
+    elif month_spend_microusd(db, agent.key) >= agent.monthly_budget_cents * 10_000:
+        run.status, run.error = "blocked", "Monthly AI budget for this agent is exhausted"
+    else:
+        started = time.monotonic()
+        try:
+            result = get_provider().complete(
+                SYSTEM_BASE + f"\nRole: {agent.name}. Objective: {agent.objective}" + (f"\n{system_extra}" if system_extra else ""),
+                prompt, schema)
+            missing = [k for k in schema.get("required", []) if k not in (result.data or {})]
+            if missing:
+                raise AIProviderError("Structured output missing fields: " + ", ".join(missing))
+            run.output = result.data or {}
+            run.provider, run.model = result.provider, result.model
+            run.tokens_in, run.tokens_out, run.cost_microusd = result.tokens_in, result.tokens_out, result.cost_microusd
+            run.status = ok_status
+        except AINotConfigured as exc:
+            run.status, run.error = "blocked", str(exc)
+        except AIProviderError as exc:
+            run.status, run.error = "failed", str(exc)
+        run.duration_ms = int((time.monotonic() - started) * 1000)
+    db.commit()
+    return run
+
+
 def run_task(db: Session, task_key: str, product: Product, actor: User, extra: dict | None = None) -> AgentRun:
     extra = extra or {}
     task = TASKS.get(task_key)
@@ -234,38 +281,9 @@ def run_task(db: Session, task_key: str, product: Product, actor: User, extra: d
         raise AgentError(f"Agent {task.agent} is disabled", 409)
     if task.apply and product.stage not in DRAFTABLE_STAGES:
         raise AgentError("Agents cannot draft into a published or archived product; reopen it first", 409)
-
-    since = utcnow() - timedelta(days=1)
-    runs_today = db.scalar(
-        select(func.count()).select_from(AgentRun).where(AgentRun.agent_key == agent.key, AgentRun.created_at >= since)
-    )
-    run = AgentRun(
-        agent_key=agent.key, product_id=product.id, task=task_key, created_by=actor.id,
-        input={"lock_version": product.lock_version, **extra}, status="failed",
-    )
-    db.add(run)
-    if runs_today >= agent.max_runs_per_day:
-        run.status, run.error = "blocked", "Daily run limit reached"
-    elif month_spend_microusd(db, agent.key) >= agent.monthly_budget_cents * 10_000:
-        run.status, run.error = "blocked", "Monthly AI budget for this agent is exhausted"
-    else:
-        started = time.monotonic()
-        try:
-            result = get_provider().complete(SYSTEM_BASE + f"\nRole: {agent.name}. Objective: {agent.objective}",
-                                             task.build(product, extra), task.schema)
-            missing = [k for k in task.schema.get("required", []) if k not in (result.data or {})]
-            if missing:
-                raise AIProviderError("Structured output missing fields: " + ", ".join(missing))
-            run.output = result.data or {}
-            run.provider, run.model = result.provider, result.model
-            run.tokens_in, run.tokens_out, run.cost_microusd = result.tokens_in, result.tokens_out, result.cost_microusd
-            run.status = "awaiting_approval" if task.apply else "completed"
-        except AINotConfigured as exc:
-            run.status, run.error = "blocked", str(exc)
-        except AIProviderError as exc:
-            run.status, run.error = "failed", str(exc)
-        run.duration_ms = int((time.monotonic() - started) * 1000)
-    db.commit()
+    run = run_agent_prompt(db, task.agent, task_key, "", task.build(product, extra), task.schema, actor.id,
+                           product.id, {"lock_version": product.lock_version, **extra},
+                           ok_status="awaiting_approval" if task.apply else "completed")
     if run.status in ("blocked", "failed"):
         raise AgentError(run.error, 503 if run.status == "blocked" else 502, run)
     return run

@@ -4,8 +4,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
+COPY alembic.ini ./
+COPY migrations ./migrations
 RUN useradd --create-home --uid 10001 nexora && mkdir -p /data/storage && chown -R nexora /data
 USER nexora
 ENV STORAGE_DIR=/data/storage
 EXPOSE 8000
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--workers", "2"]
+# Apply database migrations, then serve. (Run `python -m app.seed` once to create the CEO account.)
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --workers 2"]

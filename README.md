@@ -18,7 +18,7 @@ createdb -O nexora nexora && createdb -O nexora nexora_test
 
 # backend
 cd backend
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 NEXORA_CEO_PASSWORD='choose-a-strong-one' python -m app.seed --demo   # --demo loads SAMPLE data
 uvicorn app.main:app --port 8000
 
@@ -30,12 +30,12 @@ npm run dev                      # http://localhost:3000
 
 Sign in at `/account/login` with `ceo@nexora.example.com` (or `NEXORA_CEO_EMAIL`). Demo staff accounts (sample data only): `admin|editor|marketing|finance|support@nexora.example.com` with the `NEXORA_DEMO_PASSWORD` shown by the seed.
 
-Without Stripe and AI keys the platform runs, but checkout and AI generation are clearly disabled. See `docs/OPERATIONS.md` to connect them.
+Without Stripe, AI, SMTP and S3 settings the platform runs, but checkout and AI generation are clearly disabled and emails are recorded in the outbox as "not configured". See `docs/OPERATIONS.md` to connect them.
 
 ## Tests
 
 ```bash
-cd backend && python -m pytest -q        # 22 tests, needs the nexora_test database
+cd backend && python -m pytest -q        # 38 tests, needs the nexora_test database (the migration test also creates and drops nexora_migcheck)
 cd frontend && npm run typecheck && npm run build
 ```
 

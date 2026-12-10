@@ -222,13 +222,54 @@ def load_demo(db) -> None:
     print(f"Loaded SAMPLE data. Demo staff accounts: admin|editor|marketing|finance|support@nexora.example.com / {demo_pw}")
 
 
+POLICY_TEMPLATES = [
+    ("refund-policy", "Refund policy",
+     "[DRAFT TEMPLATE - needs review against the consumer law of your country of registration before publishing]\n\n"
+     "Digital products are delivered immediately after payment. You can request a refund from Account > Support "
+     "within [NUMBER] days of purchase. Approved refunds are returned to the original payment method and access to "
+     "the product's files ends when the refund is issued."),
+    ("downloads-and-access", "Downloads and access",
+     "After payment is confirmed, your purchases appear in Account > Library. Download links are created on demand "
+     "and expire after a few minutes; open your library again to get a fresh link. Subscriptions give access while "
+     "the subscription is active, including until the end of a period you have already paid for after cancelling."),
+    ("licenses", "Licenses",
+     "[DRAFT TEMPLATE - confirm license terms with legal counsel]\n\nPersonal license: use by one person. "
+     "Team license: use within one organization by up to [NUMBER] people. Resale or redistribution of the files is not permitted."),
+    ("subscriptions", "Subscriptions and billing",
+     "Subscriptions renew automatically each month or year. Cancel any time from Account > Subscriptions; access "
+     "continues until the end of the paid period. Taxes, where applicable, are calculated at checkout."),
+    ("privacy", "Privacy notice",
+     "[DRAFT TEMPLATE - must be completed with your legal entity, address, data-protection contact and the laws that apply]\n\n"
+     "We collect your email, name, country and order history to deliver purchases and provide support. Payments are "
+     "processed by Stripe; we never see or store card numbers."),
+]
+
+
+def ensure_policy_templates(db) -> None:
+    """Unpublished drafts only: a person must review (and for legal text, complete) them before publishing."""
+    from .models import PolicyDocument
+
+    existing = set(db.scalars(select(PolicyDocument.slug)))
+    for slug, title, body in POLICY_TEMPLATES:
+        if slug not in existing:
+            db.add(PolicyDocument(slug=slug, title=title, body=body, is_published=False))
+    db.commit()
+
+
 def main() -> None:
     init_db()
     with SessionLocal() as db:
         ensure_agents(db)
         ensure_ceo(db)
+        ensure_policy_templates(db)
         if "--demo" in sys.argv:
             load_demo(db)
+            # Demo only: publish the two pages that describe platform behaviour (no legal terms).
+            from .models import PolicyDocument
+
+            for d in db.scalars(select(PolicyDocument).where(PolicyDocument.slug.in_(("downloads-and-access", "subscriptions")))):
+                d.is_published = True
+            db.commit()
 
 
 if __name__ == "__main__":

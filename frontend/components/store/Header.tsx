@@ -28,6 +28,7 @@ export function StoreHeader() {
           <Link href="/products?workspace=financial_templates" className="hover:text-ink">Templates</Link>
           <Link href="/products?workspace=books" className="hover:text-ink">Guides</Link>
           <Link href="/products?workspace=courses" className="hover:text-ink">Courses</Link>
+          <Link href="/help" className="hover:text-ink">Help</Link>
         </nav>
         <form className="ml-auto hidden max-w-xs flex-1 sm:block" onSubmit={(e) => { e.preventDefault(); router.push(`/products?q=${encodeURIComponent(q)}`); }}>
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search products…" aria-label="Search products"

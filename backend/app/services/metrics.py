@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from ..config import get_settings
 from ..models import (
     AgentDefinition, AgentRun, Campaign, Category, Entitlement, ExchangeRate, Expense, Opportunity, Order,
-    OrderItem, OrderStatus, Product, Role, Stage, User, utcnow,
+    OrderItem, OrderStatus, Product, Role, Stage, Subscription, User, utcnow,
 )
 
 REVENUE_STATUSES = (OrderStatus.paid, OrderStatus.refunded)
@@ -90,7 +90,7 @@ def finance_summary(db: Session, start: date, end: date, include_sample: bool = 
     products = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(product_ids)))} if product_ids else {}
     categories = {c.id: c.name for c in db.scalars(select(Category))}
 
-    gross = discounts = refunds = fees = 0
+    gross = discounts = refunds = fees = tax_collected = 0
     by_day: dict[str, int] = defaultdict(int)
     by_country: dict[str, int] = defaultdict(int)
     by_category: dict[str, int] = defaultdict(int)
@@ -115,6 +115,7 @@ def finance_summary(db: Session, start: date, end: date, include_sample: bool = 
         discounts += disc
         refunds += ref
         fees += fee
+        tax_collected += conv(round((o.tax_cents or 0) * share), o.currency, d, track=False)
         counted_orders += 1
         customers.add(o.customer_id)
         by_day[d.isoformat()] += g - disc
@@ -212,13 +213,36 @@ def finance_summary(db: Session, start: date, end: date, include_sample: bool = 
         "total_customers": db.scalar(total_customers_q) or 0,
         "customer_acquisition_cost_cents": round(marketing_spend / new_customers) if new_customers else None,
         "return_on_marketing_pct": round((net_revenue - marketing_spend) / marketing_spend * 100, 1) if marketing_spend else None,
-        "subscription": {"mrr_cents": 0, "arr_cents": 0, "note": "Recurring billing is not yet enabled; no subscription revenue exists."},
+        "subscription": subscription_metrics(db, conv, include_sample),
+        "tax_collected_cents": tax_collected,
         "cash_flow_cents": {"inflow": net_revenue, "outflow": sum(exp_by_cat.values()), "net": net_revenue - sum(exp_by_cat.values())},
         "daily": days,
         "by_country": sorted(({"country": k, "net_sales_cents": v} for k, v in by_country.items()), key=lambda r: -r["net_sales_cents"]),
         "by_category": sorted(({"category": k, "gross_cents": v} for k, v in by_category.items()), key=lambda r: -r["gross_cents"]),
         "by_product": sorted(by_product.values(), key=lambda r: -r["profit_cents"]),
     }
+
+
+def subscription_metrics(db: Session, conv: "Converter", include_sample: bool = True) -> dict:
+    """MRR/ARR from subscriptions Stripe currently reports as active/trialing/past_due (pre-tax).
+    Subscriptions set to cancel at period end still count until they end; they are listed separately."""
+    q = select(Subscription).where(Subscription.status.in_(("active", "trialing", "past_due")))
+    if not include_sample:
+        q = q.where(Subscription.is_sample.is_(False))
+    today = utcnow().date()
+    mrr = cancelling = 0
+    active = past_due = 0
+    for s in db.scalars(q):
+        monthly = s.amount_cents if s.interval == "month" else round(s.amount_cents / 12)
+        monthly = conv(monthly, s.currency, today)
+        mrr += monthly
+        active += 1
+        past_due += s.status == "past_due"
+        if s.cancel_at_period_end:
+            cancelling += monthly
+    return {"mrr_cents": mrr, "arr_cents": mrr * 12, "active_subscriptions": active, "past_due": past_due,
+            "mrr_cancelling_cents": cancelling,
+            "note": "Computed from subscriptions reported active by Stripe webhooks; annual plans count as 1/12 per month."}
 
 
 def customer_lifetime_values(db: Session, include_sample: bool = True) -> dict[int, int]:

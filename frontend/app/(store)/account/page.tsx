@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Cover } from "@/components/Cover";
+import { SecurityPanel } from "@/components/SecurityPanel";
 import { Button, Empty, ErrorNote, Field, Input, Notice, Select, StatusBadge, Tabs, Textarea } from "@/components/ui";
 import { api } from "@/lib/api";
 import { bytes, date, money } from "@/lib/format";
@@ -10,27 +11,33 @@ import { useSession } from "@/lib/session";
 import type { FileInfo, Order, ProductCard } from "@/lib/types";
 
 type LibItem = { product: ProductCard; license_type: string; granted_at: string; files: FileInfo[] };
+type Sub = { id: number; product: { id: number; title: string; slug: string }; status: string; interval: string; amount_cents: number; currency: string;
+  current_period_end: string | null; cancel_at_period_end: boolean; has_access: boolean };
 type Ticket = { id: number; kind: string; subject: string; status: string; resolution: string; created_at: string };
 
 export default function AccountPage() {
   const { session, loading, logout } = useSession();
   const router = useRouter();
-  const [tab, setTab] = useState<"library" | "orders" | "support">("library");
+  const [tab, setTab] = useState<"library" | "orders" | "subscriptions" | "support" | "security">("library");
   const [lib, setLib] = useState<LibItem[] | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [tickets, setTickets] = useState<Ticket[]>([]);
+  const [subs, setSubs] = useState<Sub[]>([]);
   const [err, setErr] = useState<unknown>(null);
+  const leaving = useRef(false);
 
   const load = useCallback(async () => {
     try {
-      const [l, o, t] = await Promise.all([api<LibItem[]>("/api/account/library"), api<Order[]>("/api/account/orders"), api<Ticket[]>("/api/account/tickets")]);
-      setLib(l); setOrders(o); setTickets(t);
+      const [l, o, t, sb] = await Promise.all([api<LibItem[]>("/api/account/library"), api<Order[]>("/api/account/orders"),
+        api<Ticket[]>("/api/account/tickets"), api<Sub[]>("/api/account/subscriptions")]);
+      setLib(l); setOrders(o); setTickets(t); setSubs(sb);
     } catch (e) { setErr(e); }
   }, []);
   useEffect(() => {
-    if (!loading && !session) router.replace("/account/login?next=/account");
+    if (!loading && !session && !leaving.current) router.replace("/account/login?next=/account");
     if (session) load();
     if (location.hash === "#support") setTab("support");
+    if (location.hash === "#security") setTab("security");
   }, [loading, session, router, load]);
 
   const download = async (fileId: number) => {
@@ -44,9 +51,9 @@ export default function AccountPage() {
     <div className="mx-auto max-w-5xl px-4 py-10 sm:px-6">
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
         <div><h1 className="font-display text-3xl font-semibold tracking-tight">My account</h1><p className="mt-1 text-sm text-ink-3">{session.user.email}</p></div>
-        <Button variant="secondary" onClick={async () => { await logout(); router.push("/"); }}>Sign out</Button>
+        <Button variant="secondary" onClick={async () => { leaving.current = true; await logout(); router.push("/"); }}>Sign out</Button>
       </div>
-      <Tabs value={tab} onChange={setTab} tabs={[{ key: "library", label: "Library" }, { key: "orders", label: "Orders" }, { key: "support", label: "Support & refunds" }]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{ key: "library", label: "Library" }, { key: "orders", label: "Orders" }, ...(subs.length ? [{ key: "subscriptions" as const, label: "Subscriptions" }] : []), { key: "support", label: "Support & refunds" }, { key: "security", label: "Security" }]} />
       <ErrorNote error={err} />
 
       {tab === "library" && (lib === null ? <p className="text-ink-3">Loading…</p> : lib.length === 0 ?
@@ -67,10 +74,14 @@ export default function AccountPage() {
         <ul className="divide-y divide-line rounded-xl border border-line">{orders.map((o) => (
           <li key={o.id} className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
             <div><p className="font-medium">{o.number}</p><p className="text-ink-3">{o.items.map((i) => i.title).join(", ")}</p><p className="text-xs text-ink-3">{date(o.created_at)}</p></div>
-            <div className="flex items-center gap-3"><span className="num font-semibold">{money(o.total_cents, o.currency)}</span><StatusBadge status={o.status} /></div>
+            <div className="flex items-center gap-3"><span className="text-right"><span className="num block font-semibold">{money(o.total_cents + (o.tax_cents || 0), o.currency)}</span>
+              {o.tax_cents > 0 && <span className="block text-xs text-ink-3">incl. {money(o.tax_cents, o.currency)} tax</span>}
+              {o.kind === "subscription_renewal" && <span className="block text-xs text-ink-3">subscription renewal</span>}</span><StatusBadge status={o.status} /></div>
           </li>))}</ul>)}
 
+      {tab === "subscriptions" && <Subscriptions subs={subs} onChange={load} />}
       {tab === "support" && <Support orders={orders} tickets={tickets} onCreated={load} />}
+      {tab === "security" && <SecurityPanel />}
     </div>
   );
 }
@@ -103,6 +114,35 @@ function Support({ orders, tickets, onCreated }: { orders: Order[]; tickets: Tic
             <div className="flex justify-between gap-2"><span className="font-medium">{t.subject}</span><StatusBadge status={t.status} /></div>
             <p className="text-xs capitalize text-ink-3">{t.kind} · {date(t.created_at)}</p>{t.resolution && <p className="mt-2 text-ink-2">{t.resolution}</p>}</li>)}</ul>}
       </div>
+    </div>
+  );
+}
+
+function Subscriptions({ subs, onChange }: { subs: Sub[]; onChange: () => void }) {
+  const [err, setErr] = useState<unknown>(null);
+  const [busy, setBusy] = useState<number | null>(null);
+  const toggle = async (s: Sub) => {
+    setErr(null); setBusy(s.id);
+    try { await api(`/api/account/subscriptions/${s.id}/cancel`, { method: "POST", json: { cancel: !s.cancel_at_period_end } }); onChange(); }
+    catch (x) { setErr(x); } finally { setBusy(null); }
+  };
+  const portal = async () => {
+    setErr(null);
+    try { window.location.href = (await api<{ url: string }>("/api/account/billing-portal", { method: "POST" })).url; } catch (x) { setErr(x); }
+  };
+  return (
+    <div className="space-y-4">
+      <ErrorNote error={err} />
+      <ul className="divide-y divide-line rounded-xl border border-line">{subs.map((s) => (
+        <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+          <div><Link href={`/products/${s.product.slug}`} className="font-medium hover:text-brand-700">{s.product.title}</Link>
+            <p className="text-ink-3">{money(s.amount_cents, s.currency)} per {s.interval} (plus tax where applicable)</p>
+            <p className="text-xs text-ink-3">{s.cancel_at_period_end ? `Ends ${date(s.current_period_end)} — access continues until then` :
+              s.has_access && s.current_period_end ? `Renews ${date(s.current_period_end)}` : ""}</p></div>
+          <div className="flex items-center gap-3"><StatusBadge status={s.status} />
+            {s.has_access && <Button size="sm" variant="secondary" loading={busy === s.id} onClick={() => toggle(s)}>{s.cancel_at_period_end ? "Keep subscription" : "Cancel at period end"}</Button>}</div>
+        </li>))}</ul>
+      <Button variant="secondary" onClick={portal}>Manage payment method & invoices</Button>
     </div>
   );
 }

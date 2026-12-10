@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -9,16 +10,19 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from .config import get_settings
-from .db import SessionLocal, init_db
+from .db import SessionLocal
+from .observability import configure_logging, init_sentry, new_request_id, request_id_var
 from .routers import auth, business, commerce, factory, operations, store
 from .services.ai.agents import ensure_agents
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("nexora")
+access_log = logging.getLogger("nexora.access")
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    configure_logging(settings.log_format)
+    init_sentry(settings.sentry_dsn, settings.env)
     if settings.is_production:
         problems = settings.validate_for_production()
         if problems:
@@ -26,12 +30,11 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        init_db()
         with SessionLocal() as db:
             ensure_agents(db)
         yield
 
-    app = FastAPI(title="NEXORA AI API", version="0.1.0", lifespan=lifespan,
+    app = FastAPI(title="NEXORA AI API", version="0.2.0", lifespan=lifespan,
                   docs_url=None if settings.is_production else "/api/docs", openapi_url="/api/openapi.json")
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_credentials=True,
                        allow_methods=["*"], allow_headers=["*"])
@@ -46,10 +49,26 @@ def create_app() -> FastAPI:
             response.headers.setdefault("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
         return response
 
+    @app.middleware("http")
+    async def request_context(request: Request, call_next):
+        rid = new_request_id(request.headers.get("x-request-id"))
+        token = request_id_var.set(rid)
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        finally:
+            request_id_var.reset(token)
+        response.headers["X-Request-ID"] = rid
+        if request.url.path != "/api/health":
+            access_log.info("%s %s %s", request.method, request.url.path, response.status_code, extra={
+                "method": request.method, "path": request.url.path, "status": response.status_code,
+                "duration_ms": round((time.perf_counter() - started) * 1000, 1), "request_id": rid})
+        return response
+
     @app.exception_handler(Exception)
     async def unhandled(request: Request, exc: Exception):
         log.exception("Unhandled error on %s %s", request.method, request.url.path)
-        return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+        return JSONResponse(status_code=500, content={"detail": "Internal server error", "request_id": request_id_var.get()})
 
     for r in (auth.router, store.router, commerce.router, factory.router, operations.router, business.router):
         app.include_router(r)

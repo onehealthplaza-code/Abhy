@@ -73,7 +73,7 @@ def test_full_lifecycle_purchase_delivery_refund(client, editor, ceo, customer, 
 
     # checkout creates a pending order; the gateway call is mocked (no network)
     monkeypatch.setattr(StripeGateway, "create_checkout_session",
-                        lambda self, order, s, c: ("cs_test_123", "https://checkout.stripe.test/cs_test_123"))
+                        lambda self, order, s, c, **k: ("cs_test_123", "https://checkout.stripe.test/cs_test_123"))
     r = client.post("/api/checkout", json={"items": [{"price_option_id": po_id}]}, headers=customer)
     assert r.status_code == 201, r.text
     number = r.json()["order_number"]

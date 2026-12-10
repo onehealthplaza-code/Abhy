@@ -13,7 +13,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import (
     STAFF_ROLES, AgentDefinition, AgentRun, AuditLog, Entitlement, ExchangeRate, Expense, NewsletterSubscriber, Order,
-    OrderStatus, Product, Review, Role, SupportTicket, SystemSetting, User,
+    EmailMessage, JobRun, OrderStatus, PolicyDocument, Product, Review, Role, SupportTicket, SystemSetting, User, utcnow,
 )
 from ..security import PERMISSIONS, get_current_user, hash_password, require
 from ..serializers import order_out, run_out, ticket_out, user_out
@@ -74,9 +74,13 @@ def system_status(user: User = Depends(require("products:read"))):
     s = get_settings()
     return {
         "environment": s.env,
-        "payments": {"provider": "stripe", "configured": s.payments_configured},
+        "payments": {"provider": "stripe", "configured": s.payments_configured, "automatic_tax": s.stripe_automatic_tax},
         "ai": ai_status(),
-        "storage": {"backend": "local", "path_configured": True},
+        "storage": {"backend": s.storage_backend, "configured": s.storage_backend == "local" or bool(s.s3_bucket)},
+        "email": {"configured": s.email_configured},
+        "rate_limiting": {"shared_redis": bool(s.redis_url)},
+        "error_tracking": {"sentry": bool(s.sentry_dsn)},
+        "staff_mfa_required": s.require_staff_mfa,
         "production_readiness_problems": s.validate_for_production(),
     }
 
@@ -207,7 +211,12 @@ def moderate_review(review_id: int, decision: str, request: Request, user: User 
 
 @router.get("/subscribers")
 def subscribers(user: User = Depends(require("customers:read")), db: Session = Depends(get_db)):
-    return {"count": db.scalar(select(func.count()).select_from(NewsletterSubscriber)) or 0}
+    base = select(func.count()).select_from(NewsletterSubscriber)
+    return {"count": db.scalar(base.where(NewsletterSubscriber.confirmed.is_(True),
+                                          NewsletterSubscriber.unsubscribed_at.is_(None))) or 0,
+            "unconfirmed": db.scalar(base.where(NewsletterSubscriber.confirmed.is_(False),
+                                                NewsletterSubscriber.unsubscribed_at.is_(None))) or 0,
+            "unsubscribed": db.scalar(base.where(NewsletterSubscriber.unsubscribed_at.is_not(None))) or 0}
 
 
 # ---------------------------------------------------------------- finance
@@ -375,7 +384,26 @@ def update_staff(user_id: int, body: StaffUpdate, request: Request, user: User =
         u.role = body.role
     if body.is_active is not None:
         u.is_active = body.is_active
+    if body.is_active is False:
+        u.tokens_valid_after = utcnow()  # sign out a deactivated account everywhere
     audit(db, user, "user.update", "user", u.id, {"before": before, "after": body.model_dump(mode="json", exclude_none=True)}, request)
+    db.commit()
+    return user_out(u)
+
+
+@router.post("/users/{user_id}/reset-mfa")
+def reset_user_mfa(user_id: int, request: Request, user: User = Depends(require("users:manage")),
+                   db: Session = Depends(get_db)):
+    """For a staff member who lost their authenticator. They must set up 2FA again on next sign-in."""
+    u = db.get(User, user_id)
+    if not u:
+        raise HTTPException(404, "User not found")
+    if u.id == user.id:
+        raise HTTPException(400, "Ask another administrator to reset your own two-factor authentication")
+    if u.role == Role.ceo and user.role != Role.ceo:
+        raise HTTPException(403, "Only the CEO can change CEO accounts")
+    u.mfa_enabled, u.mfa_secret_enc, u.tokens_valid_after = False, None, utcnow()
+    audit(db, user, "user.mfa_reset", "user", u.id, request=request)
     db.commit()
     return user_out(u)
 
@@ -423,3 +451,112 @@ def put_setting(key: str, value: dict, request: Request, user: User = Depends(re
     audit(db, user, "settings.update", "setting", key, value, request)
     db.commit()
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- jobs & email outbox
+@router.get("/jobs")
+def list_jobs(user: User = Depends(require("settings:write")), db: Session = Depends(get_db)):
+    from ..jobs import JOBS
+
+    runs = db.scalars(select(JobRun).order_by(JobRun.started_at.desc()).limit(100)).all()
+    last = {}
+    for r in runs:
+        last.setdefault(r.job, r)
+    return {
+        "jobs": [{"name": n, "description": (fn.__doc__ or "").strip().split("\n")[0],
+                  "last_run": _job_out(last[n]) if n in last else None} for n, fn in JOBS.items()],
+        "runs": [_job_out(r) for r in runs],
+    }
+
+
+def _job_out(r: JobRun) -> dict:
+    return {"id": r.id, "job": r.job, "status": r.status, "result": r.result, "started_at": r.started_at.isoformat(),
+            "finished_at": r.finished_at.isoformat() if r.finished_at else None}
+
+
+@router.post("/jobs/{name}/run")
+def run_job_now(name: str, request: Request, user: User = Depends(require("settings:write")),
+                db: Session = Depends(get_db)):
+    from ..jobs import JOBS, run_job
+
+    if name not in JOBS:
+        raise HTTPException(404, "Unknown job")
+    run = run_job(name)
+    audit(db, user, "job.run", "job", name, {"status": run.status}, request)
+    db.commit()
+    return _job_out(run)
+
+
+@router.get("/emails")
+def email_outbox(kind: str | None = None, status: str | None = None, limit: int = Query(200, le=1000),
+                 user: User = Depends(require("settings:write")), db: Session = Depends(get_db)):
+    q = select(EmailMessage).order_by(EmailMessage.created_at.desc()).limit(limit)
+    if kind:
+        q = q.where(EmailMessage.kind == kind)
+    if status:
+        q = q.where(EmailMessage.status == status)
+    return {"email_configured": get_settings().email_configured, "messages": [
+        {"id": m.id, "to": m.to_email, "kind": m.kind, "subject": m.subject, "status": m.status, "error": m.error,
+         "created_at": m.created_at.isoformat(), "sent_at": m.sent_at.isoformat() if m.sent_at else None,
+         # reset links are secrets: never shown back in the admin UI
+         "body": "(hidden: contains a single-use link)" if m.kind in ("password_reset", "newsletter_confirm") else m.body_text}
+        for m in db.scalars(q)]}
+
+
+# ---------------------------------------------------------------- help-centre policies (support assistant sources)
+class PolicyIn(BaseModel):
+    slug: str = Field(min_length=2, max_length=140, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    title: str = Field(min_length=2, max_length=200)
+    body: str = Field(min_length=1, max_length=50000)
+    is_published: bool = False
+
+
+def _policy_out(d: PolicyDocument) -> dict:
+    return {"id": d.id, "slug": d.slug, "title": d.title, "body": d.body, "is_published": d.is_published,
+            "updated_at": d.updated_at.isoformat(), "updated_by": d.updated_by}
+
+
+@router.get("/policies")
+def admin_policies(user: User = Depends(require("support:write")), db: Session = Depends(get_db)):
+    return [_policy_out(d) for d in db.scalars(select(PolicyDocument).order_by(PolicyDocument.title))]
+
+
+@router.post("/policies", status_code=201)
+def create_policy(body: PolicyIn, request: Request, user: User = Depends(require("support:write")),
+                  db: Session = Depends(get_db)):
+    if db.scalar(select(PolicyDocument).where(PolicyDocument.slug == body.slug)):
+        raise HTTPException(409, "A page with this slug already exists")
+    d = PolicyDocument(**body.model_dump(), updated_by=user.id)
+    db.add(d)
+    db.flush()
+    audit(db, user, "policy.create", "policy", d.id, {"slug": d.slug, "published": d.is_published}, request)
+    db.commit()
+    return _policy_out(d)
+
+
+@router.put("/policies/{policy_id}")
+def update_policy(policy_id: int, body: PolicyIn, request: Request, user: User = Depends(require("support:write")),
+                  db: Session = Depends(get_db)):
+    d = db.get(PolicyDocument, policy_id)
+    if not d:
+        raise HTTPException(404, "Page not found")
+    clash = db.scalar(select(PolicyDocument).where(PolicyDocument.slug == body.slug, PolicyDocument.id != d.id))
+    if clash:
+        raise HTTPException(409, "A page with this slug already exists")
+    for k, v in body.model_dump().items():
+        setattr(d, k, v)
+    d.updated_by = user.id
+    audit(db, user, "policy.update", "policy", d.id, {"slug": d.slug, "published": d.is_published}, request)
+    db.commit()
+    return _policy_out(d)
+
+
+@router.delete("/policies/{policy_id}", status_code=204)
+def delete_policy(policy_id: int, request: Request, user: User = Depends(require("support:write")),
+                  db: Session = Depends(get_db)):
+    d = db.get(PolicyDocument, policy_id)
+    if not d:
+        raise HTTPException(404, "Page not found")
+    audit(db, user, "policy.delete", "policy", d.id, {"slug": d.slug}, request)
+    db.delete(d)
+    db.commit()
