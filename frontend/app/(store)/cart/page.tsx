@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Cover } from "@/components/Cover";
-import { Button, ErrorNote, Notice } from "@/components/ui";
+import { Button, ErrorNote, Input, Notice } from "@/components/ui";
 import { api } from "@/lib/api";
 import { cart, useCart } from "@/lib/cart";
 import { money } from "@/lib/format";
@@ -15,13 +15,24 @@ export default function CartPage() {
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [canceled, setCanceled] = useState(false);
+  const [code, setCode] = useState("");
+  const [coupon, setCoupon] = useState<{ code: string; discount_cents: number } | null>(null);
+  const [couponErr, setCouponErr] = useState<string | null>(null);
   useEffect(() => { api<{ payments_enabled: boolean }>("/api/store/status").then(setStatus).catch(() => {}); setCanceled(new URLSearchParams(location.search).has("canceled")); }, []);
   const currency = lines[0]?.currency || "USD";
-  const total = lines.reduce((s, l) => s + l.priceCents, 0);
+  const subtotal = lines.reduce((s, l) => s + l.priceCents, 0);
+  const discount = coupon?.discount_cents ?? 0;
+  const total = subtotal - discount;
+  useEffect(() => { setCoupon(null); }, [subtotal]); // re-check the code if the cart changes
+  const applyCode = async (e: React.FormEvent) => {
+    e.preventDefault(); setCouponErr(null);
+    try { setCoupon(await api("/api/store/coupons/check", { method: "POST", json: { code, subtotal_cents: subtotal, currency } })); }
+    catch (x) { setCoupon(null); setCouponErr((x as Error).message); }
+  };
   const checkout = async () => {
     setErr(null); setBusy(true);
     try {
-      const r = await api<{ checkout_url: string }>("/api/checkout", { method: "POST", json: { items: lines.map((l) => ({ price_option_id: l.priceOptionId })) } });
+      const r = await api<{ checkout_url: string }>("/api/checkout", { method: "POST", json: { items: lines.map((l) => ({ price_option_id: l.priceOptionId })), coupon_code: coupon?.code ?? null } });
       window.location.href = r.checkout_url; // Stripe-hosted payment page
     } catch (e) { setErr(e); setBusy(false); }
   };
@@ -42,7 +53,12 @@ export default function CartPage() {
               <button onClick={() => cart.remove(l.productId)} className="text-sm text-ink-3 hover:text-red-700" aria-label={`Remove ${l.title}`}>Remove</button>
             </li>))}</ul>
           <div className="h-fit rounded-xl border border-line p-6">
-            <div className="flex justify-between text-sm"><span className="text-ink-3">Subtotal</span><span className="num">{money(total, currency)}</span></div>
+            <div className="flex justify-between text-sm"><span className="text-ink-3">Subtotal</span><span className="num">{money(subtotal, currency)}</span></div>
+            {coupon && <div className="mt-2 flex justify-between text-sm text-emerald-700"><span>Code {coupon.code} <button className="ml-1 text-xs text-ink-3 underline" onClick={() => setCoupon(null)}>remove</button></span><span className="num">−{money(discount, currency)}</span></div>}
+            {!coupon && <form onSubmit={applyCode} className="mt-3 flex gap-2">
+              <Input aria-label="Discount code" placeholder="Discount code" value={code} onChange={(e) => setCode(e.target.value)} className="!h-9" />
+              <Button type="submit" size="sm" variant="secondary" disabled={!code.trim()}>Apply</Button></form>}
+            {couponErr && <p className="mt-1 text-xs text-red-700">{couponErr}</p>}
             <div className="mt-3 flex justify-between border-t border-line pt-3 font-semibold"><span>Total</span><span className="num">{money(total, currency)}</span></div>
             <p className="mt-1 text-xs text-ink-3">Taxes, if applicable, are calculated at payment.</p>
             <div className="mt-5 space-y-3">

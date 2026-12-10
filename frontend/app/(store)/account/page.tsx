@@ -81,7 +81,7 @@ export default function AccountPage() {
 
       {tab === "subscriptions" && <Subscriptions subs={subs} onChange={load} />}
       {tab === "support" && <Support orders={orders} tickets={tickets} onCreated={load} />}
-      {tab === "security" && <SecurityPanel />}
+      {tab === "security" && <><SecurityPanel />{!session.is_staff && <Privacy onDeleted={() => { leaving.current = true; window.location.href = "/"; }} />}</>}
     </div>
   );
 }
@@ -143,6 +143,34 @@ function Subscriptions({ subs, onChange }: { subs: Sub[]; onChange: () => void }
             {s.has_access && <Button size="sm" variant="secondary" loading={busy === s.id} onClick={() => toggle(s)}>{s.cancel_at_period_end ? "Keep subscription" : "Cancel at period end"}</Button>}</div>
         </li>))}</ul>
       <Button variant="secondary" onClick={portal}>Manage payment method & invoices</Button>
+    </div>
+  );
+}
+
+function Privacy({ onDeleted }: { onDeleted: () => void }) {
+  const [pw, setPw] = useState("");
+  const [confirmText, setConfirmText] = useState("");
+  const [err, setErr] = useState<unknown>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="mt-6 grid gap-6 md:grid-cols-2">
+      <div className="rounded-xl border border-line p-5">
+        <h2 className="font-semibold">Your data</h2>
+        <p className="mt-1 text-sm text-ink-2">Download everything we hold about you: profile, orders, library, subscriptions, downloads, reviews, support requests and emails sent.</p>
+        <a href="/api/account/export" className="mt-4 inline-flex h-9 items-center rounded-lg border border-line px-4 text-sm font-medium hover:bg-paper">Download my data (JSON)</a>
+      </div>
+      <form className="space-y-3 rounded-xl border border-red-200 p-5" onSubmit={async (e) => {
+        e.preventDefault(); setErr(null); setBusy(true);
+        try { await api("/api/account/delete", { method: "POST", json: { password: pw, confirm: confirmText } }); onDeleted(); }
+        catch (x) { setErr(x); setBusy(false); }
+      }}>
+        <h2 className="font-semibold text-red-800">Delete account</h2>
+        <p className="text-sm text-ink-2">This signs you out everywhere and permanently removes your name, email, login, reviews&apos; text and support messages. You lose access to your library. Paid orders are kept without your personal details because tax law requires it. Cancel any active subscription first.</p>
+        <Field label="Password"><Input type="password" required value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" /></Field>
+        <Field label='Type DELETE to confirm'><Input required value={confirmText} onChange={(e) => setConfirmText(e.target.value)} /></Field>
+        <ErrorNote error={err} />
+        <Button type="submit" variant="secondary" loading={busy} disabled={confirmText !== "DELETE"} className="!border-red-300 !text-red-800">Delete my account</Button>
+      </form>
     </div>
   );
 }

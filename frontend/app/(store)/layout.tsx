@@ -1,7 +1,10 @@
 import Link from "next/link";
 import { Logo, StoreHeader } from "@/components/store/Header";
+import { serverApi } from "@/lib/api";
 
-export default function StoreLayout({ children }: { children: React.ReactNode }) {
+export default async function StoreLayout({ children }: { children: React.ReactNode }) {
+  // Only published help/legal pages are linked; drafts never appear on the storefront.
+  const pages = (await serverApi<{ slug: string; title: string }[]>("/api/store/policies")) || [];
   return (
     <div className="flex min-h-screen flex-col">
       <StoreHeader />
@@ -12,7 +15,8 @@ export default function StoreLayout({ children }: { children: React.ReactNode })
           <div><p className="font-semibold">Shop</p><ul className="mt-3 space-y-2 text-ink-3">
             <li><Link href="/products">All products</Link></li><li><Link href="/products?sort=newest">New arrivals</Link></li></ul></div>
           <div><p className="font-semibold">Account</p><ul className="mt-3 space-y-2 text-ink-3">
-            <li><Link href="/account">Library & downloads</Link></li><li><Link href="/account#support">Support & refunds</Link></li></ul></div>
+            <li><Link href="/account">Library & downloads</Link></li><li><Link href="/account#support">Support & refunds</Link></li><li><Link href="/help">Help centre</Link></li>
+            {pages.map((p) => <li key={p.slug}><Link href={`/help/${p.slug}`}>{p.title}</Link></li>)}</ul></div>
           <div><p className="font-semibold">Trust</p><ul className="mt-3 space-y-2 text-ink-3">
             <li>Secure checkout by Stripe</li><li>Files released only after confirmed payment</li><li>Clear licence on every product</li></ul></div>
         </div>

@@ -32,10 +32,21 @@ Sign in at `/account/login` with `ceo@nexora.example.com` (or `NEXORA_CEO_EMAIL`
 
 Without Stripe, AI, SMTP and S3 settings the platform runs, but checkout and AI generation are clearly disabled and emails are recorded in the outbox as "not configured". See `docs/OPERATIONS.md` to connect them.
 
+## Deploy to production
+
+```bash
+cp .env.example .env            # fill in DOMAIN, secrets, Stripe, SMTP
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml exec api python -m app.seed
+scripts/preflight.sh            # go-live checks
+```
+
+Follow `docs/LAUNCH.md` — it lists what only the business can provide (legal entity, live Stripe account, legal texts, real products).
+
 ## Tests
 
 ```bash
-cd backend && python -m pytest -q        # 38 tests, needs the nexora_test database (the migration test also creates and drops nexora_migcheck)
+cd backend && python -m pytest -q        # 45 tests, needs the nexora_test database (the migration test also creates and drops nexora_migcheck)
 cd frontend && npm run typecheck && npm run build
 ```
 
@@ -44,6 +55,7 @@ cd frontend && npm run typecheck && npm run build
 - `docs/ARCHITECTURE.md` — requirements, architecture, workflows, data model, roles, UI design, decisions
 - `docs/STATUS.md` — what is built, test results, known issues, next milestone
 - `docs/OPERATIONS.md` — secrets, Stripe, AI provider, deployment, backups
+- `docs/LAUNCH.md` — go-live checklist
 
 ## Data honesty rules built into the code
 

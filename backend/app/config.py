@@ -98,6 +98,17 @@ class Settings:
             problems.append("S3_BUCKET is required when STORAGE_BACKEND=s3")
         if not self.redis_url:
             problems.append("REDIS_URL is required in production so rate limits are shared across instances")
+        if self.stripe_secret_key and self.stripe_secret_key.startswith("sk_test_") and self.env == "production" \
+                and _env("ALLOW_STRIPE_TEST_MODE", "false") != "true":
+            problems.append("STRIPE_SECRET_KEY is a test key; use a live key (or set ALLOW_STRIPE_TEST_MODE=true for staging)")
+        if not self.public_base_url.startswith("https://"):
+            problems.append("PUBLIC_BASE_URL must be the public https:// address of the site")
+        if any("localhost" in o or o.startswith("http://") for o in self.cors_origins):
+            problems.append("CORS_ORIGINS must list only https:// production origins")
+        if not self.email_configured:
+            problems.append("SMTP_HOST is required: receipts and password resets must actually be delivered")
+        if not self.require_staff_mfa:
+            problems.append("REQUIRE_STAFF_MFA must not be disabled in production")
         return problems
 
 

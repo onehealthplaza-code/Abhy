@@ -2,7 +2,7 @@
 
 ## Configuration and secrets
 
-All configuration is via environment variables (template: `.env.example`). Secrets — `NEXORA_SECRET_KEY`, `STRIPE_*`, `OPENAI_API_KEY`, database password — must come from your host's secret manager, never from the repository or the database. With `NEXORA_ENV=production` the API **refuses to start** if the secret key is weak or Stripe is not configured.
+All configuration is via environment variables (template: `.env.example`). Secrets — `NEXORA_SECRET_KEY`, `STRIPE_*`, `OPENAI_API_KEY`, database password — must come from your host's secret manager, never from the repository or the database. With `NEXORA_ENV=production` the API **refuses to start** if the secret key is weak, Stripe is missing or uses test keys (unless `ALLOW_STRIPE_TEST_MODE=true` on staging), `PUBLIC_BASE_URL` is not HTTPS, `CORS_ORIGINS` contains localhost/http, `SMTP_HOST` is missing, or staff 2FA is turned off.
 
 ## Connecting Stripe
 
@@ -21,8 +21,12 @@ All configuration is via environment variables (template: `.env.example`). Secre
 
 - **Email**: set `SMTP_HOST/PORT/USER/PASSWORD` and `EMAIL_FROM` (use a domain with SPF/DKIM set up). Until then every email is recorded in Governance → Email outbox as *not configured*.
 - **S3**: create a private bucket (Block Public Access on), give the API role `s3:PutObject/GetObject/DeleteObject` on it, set `STORAGE_BACKEND=s3`, `S3_BUCKET`, `S3_REGION`. Copy existing files from `STORAGE_DIR` with `aws s3 sync` (keys are identical).
-- **Staff 2FA** is mandatory in production; a staff member who loses their phone is reset by the CEO/admin in Governance → Staff accounts.
+- **Staff 2FA** is mandatory in production. Everyone who enables 2FA gets 10 single-use recovery codes (stored hashed); they can sign in with one if they lose their phone and generate a new set from *My security*. If the codes are lost too, the CEO/admin resets 2FA in Governance → Staff accounts.
 - **Redis** (`REDIS_URL`) is required in production so rate limits are shared across API instances.
+
+## Discount codes
+
+Marketing → Discount codes (create/edit needs `marketing:approve`). A code is a percentage or a fixed amount in one currency, with optional minimum order, dates and redemption limit. At checkout the discount is sent to Stripe as a single-use coupon, so the charged amount always matches the order the webhook verifies. Redemptions are counted when payment is confirmed; codes cannot be used on subscriptions.
 
 ## Connecting the AI provider
 
@@ -30,15 +34,26 @@ Set `OPENAI_API_KEY` and `OPENAI_MODEL`. Set `AI_COST_IN_PER_M` / `AI_COST_OUT_P
 
 ## Deployment
 
+Production (single server, automatic HTTPS) — full checklist in `docs/LAUNCH.md`:
+
 ```
-cp .env.example .env          # fill in secrets
-docker compose up -d --build
-docker compose exec api python -m app.seed   # runs migrations, creates agents, the CEO account and draft help pages
+cp .env.example .env          # fill in secrets, DOMAIN and POSTGRES_PASSWORD
+docker compose -f docker-compose.prod.yml up -d --build
+docker compose -f docker-compose.prod.yml exec api python -m app.seed   # first deploy: migrations, agents, CEO account, draft help pages
+scripts/preflight.sh          # read-only go-live checks; exits 1 on any FAIL
 ```
+
+`docker-compose.prod.yml` runs Caddy (ports 80/443, Let's Encrypt certificate for `DOMAIN`, the only public service) → `web`
+(Next.js standalone) → `api` → `db` (PostgreSQL) / `redis`, plus the `worker`. Data lives in the `pgdata`, `redisdata`, `storage` and
+Caddy volumes. Next.js fixes the `/api` proxy address at **build** time, so the web image is built with
+`--build-arg API_INTERNAL_URL=http://api:8000` (both compose files do this). CI builds both images on every push and publishes them to
+`ghcr.io/<owner>/<repo>-api|-web` on `main`.
+
+Development: `docker compose up -d --build` uses `docker-compose.yml` without TLS.
 
 The API container applies database migrations (`alembic upgrade head`) on start. The `worker` service runs scheduled jobs every 15 minutes. To create a new migration after changing models: `cd backend && alembic revision --autogenerate -m "describe change"`, review it, and commit it.
 
-Put a TLS-terminating proxy or load balancer in front of `web` (port 3000). Only `web` needs to be public; `api` can stay on the private network because the web tier proxies `/api/*`. The Stripe webhook reaches the API through the same `/api` path.
+Behind your own load balancer instead of Caddy: only `web` (port 3000) needs to be public; `api` stays private because the web tier proxies `/api/*`, including the Stripe webhook.
 
 ## Backups and recovery
 
@@ -49,8 +64,8 @@ Put a TLS-terminating proxy or load balancer in front of `web` (port 3000). Only
 
 ## Data retention and privacy
 
-Default retention targets (editable under Governance → Policies): audit log 7 years, download log 2 years, never-paid orders 90 days. The `retention_purge` job applies them (paid orders are financial records and are never purged). Customer data export/deletion requests are currently handled manually by an administrator.
+Default retention targets (editable under Governance → Policies): audit log 7 years, download log 2 years, never-paid orders 90 days. The `retention_purge` job applies them (paid orders are financial records and are never purged). Customers download their data (JSON) and delete their account themselves under Account → Security. Deletion anonymises personal data and keeps paid orders as anonymous financial records; it is refused for staff accounts and while a subscription still renews (the customer cancels first). Both actions are audited.
 
 ## Monitoring
 
-`GET /api/health` checks the API and database. Set `LOG_FORMAT=json` for structured logs (each line has a `request_id`, also returned as the `X-Request-ID` header and in 500 responses) and `SENTRY_DSN` for error tracking. Job runs and their results are in Governance → Scheduled jobs; failed emails in Governance → Email outbox.
+`GET /api/health` is a liveness check (used by the Docker health checks). `GET /api/health/ready` checks the database schema version, Redis and storage and returns 503 when any is degraded — point your uptime monitor at it. Set `LOG_FORMAT=json` for structured logs (each line has a `request_id`, also returned as the `X-Request-ID` header and in 500 responses) and `SENTRY_DSN` for error tracking. Job runs and their results are in Governance → Scheduled jobs; failed emails in Governance → Email outbox.

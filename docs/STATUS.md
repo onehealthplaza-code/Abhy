@@ -1,7 +1,66 @@
 # Implementation status
 
-Latest: **Milestone 2 — security, email, subscriptions & tax, jobs, support assistant, S3** (10 December 2026).
-The milestone 1 report follows below, with its known-issues list superseded by this one.
+Latest: **Stage 5 — production readiness** (10 December 2026). Earlier reports follow below; the known-issues list in this
+section supersedes theirs.
+
+## Stage 5 — completed features
+
+| Area | What now works (tested) |
+|---|---|
+| 2FA recovery codes | Enabling 2FA shows 10 single-use recovery codes (copy / download / confirm saved). The sign-in code field accepts them; using one says how many are left. Codes are stored only as hashes; regenerating needs a current app code; disabling or an admin reset clears them. |
+| Discount codes | Marketing → Discount codes: percentage or fixed amount (with currency), minimum order, start/end dates, redemption limit, activate/deactivate (create/edit needs `marketing:approve`; audited). Cart: "Apply" checks the code (rate limited) and shows subtotal / discount / total. Checkout passes the discount to Stripe as a one-off coupon so the amount Stripe charges equals the order total the webhook verifies. Redemptions are counted only when payment is confirmed. Not allowed on subscriptions. Finance shows discounts. |
+| Customer data rights | Account → Security: **download my data** (JSON: profile, orders, library, subscriptions, downloads, reviews, tickets, newsletter, emails) and **delete my account** (password + typing DELETE). Deletion anonymises personal data (email, name, ticket and review text, download IPs, email outbox, newsletter, audit e-mails) and signs the person out; paid orders are kept as anonymous financial records. Blocked for staff and while a subscription still renews. |
+| Legal page safety | New *Terms of sale* draft template. The API refuses to publish any help/policy page still containing template placeholders. Published policy pages are listed in the store footer. |
+| Production guard | With `NEXORA_ENV=production` the API also refuses to start with Stripe test keys (unless `ALLOW_STRIPE_TEST_MODE=true`), a non-HTTPS public URL, localhost/http CORS origins, no SMTP, or staff 2FA turned off. |
+| Readiness & preflight | `GET /api/health/ready` checks database schema version, Redis and storage (503 if degraded). `python -m app.preflight` / `scripts/preflight.sh` is a read-only go-live check: configuration, schema at head, CEO 2FA, no published sample products, no placeholders in published pages, Redis, storage (S3 Block Public Access), SMTP login, Stripe account/webhook events/Tax, AI key. |
+| Production deployment | `docker-compose.prod.yml`: Caddy with automatic HTTPS (only public service) → Next.js standalone → API → PostgreSQL/Redis (persistent volumes) + jobs worker; health checks in both images. Fixed a defect that would have broken the Docker web image (API address was baked in at build time as localhost). |
+| Web security headers | Content-Security-Policy, HSTS (production), Permissions-Policy, frame-ancestors none, nosniff, referrer policy. |
+| CI/CD | CI now also audits Python and npm dependencies and builds both production images; on `main` it publishes them to GitHub Container Registry (no extra secrets needed). |
+| Dependency audit | `pip-audit`: no known vulnerabilities. `npm audit --omit=dev`: 0 after pinning Next's bundled PostCSS to a fixed version. |
+
+## Stage 5 — files
+
+```
+NEW  backend/app/{preflight.py, services/coupons.py, services/privacy.py}
+NEW  backend/migrations/versions/0003_stage_5_coupons_recovery_codes_account_deletion.py, backend/tests/test_stage5.py
+NEW  docker-compose.prod.yml, deploy/Caddyfile, scripts/preflight.sh, docs/LAUNCH.md
+CHG  backend: config, main, models, seed, serializers, routers auth/business/commerce, services/payments, Dockerfile, tests/conftest
+CHG  frontend: SecurityPanel, AuthForm, cart, account, store layout (footer), admin marketing & orders, types, next.config, Dockerfile, package.json/lock
+CHG  docker-compose.yml, .env.example, .github/workflows/ci.yml, docs
+```
+
+## Stage 5 — database changes
+
+Migration `0003`: new table `coupons`; new columns `users.mfa_recovery_hashes` (JSON, default `[]`), `users.deleted_at`, `orders.coupon_code`.
+Verified upgrade → downgrade → upgrade; the migrations-equal-models test passes.
+
+## Stage 5 — test results
+
+- `python -m pytest -q` → **45 passed** (38 earlier + 7 new: recovery codes, coupon permissions/validation, coupon checkout → Stripe parameters → redemption on payment → finance, data export and account deletion, readiness, production configuration checks, placeholder publishing block).
+- `tsc --noEmit` clean; `next build` clean (standalone output). `pip-audit` and `npm audit --omit=dev`: no known vulnerabilities.
+- Browser walkthrough on the production build: register → 2FA with recovery codes → sign in with a code → sign in with a recovery code (9 left) → delete account → old login refused; CEO creates a discount code; cart applies it (−$6.00 on $40.00 at 15%); finance, security and all admin pages — **0 console errors**. Screenshots 17–20 in `docs/screenshots/`.
+- `preflight` on the development configuration correctly reports FAIL for the missing production settings and WARN for the 7 published SAMPLE products and the CEO without 2FA.
+
+## Known issues and limits (current)
+
+1. **Not yet run against live services** (no credentials in this environment): Stripe (checkout, coupons, Billing, Tax, portal), SMTP and S3 are built to their documented APIs and tested with signed fake webhooks, an outbox and moto. Run one end-to-end test of each with your accounts (see `docs/LAUNCH.md`).
+2. **Your decisions are still needed**: country of registration and tax registrations; completed and lawyer-reviewed Terms, Refund and Privacy texts; real products (the 7 seeded products are SAMPLE data and must be archived — preflight fails while they are published).
+3. A 2FA code can be reused within its 30–90 s validity window.
+4. A discount code's redemption limit is enforced at checkout and counted at payment, so concurrent checkouts can exceed it by a few uses.
+5. Refunds of subscription **renewals** must be done in the Stripe Dashboard; portal plan changes update status/period but not the stored price.
+6. Support search is keyword (PostgreSQL full-text), not semantic. The AI answer path is tested with a fake provider only.
+7. Single-server deployment: for high availability use managed PostgreSQL (point-in-time recovery), managed Redis and S3 + CDN; no load or penetration test has been run yet.
+8. Carried over: marketing-channel publishing integrations, visitor analytics, bundle checkout, affiliates, image generation/translation, automated market data feeds.
+
+## Next milestone (after launch)
+
+1. Live end-to-end test with your Stripe, SMTP, AI and S3 accounts; then go live following `docs/LAUNCH.md`.
+2. Load test and external penetration test; uptime alerting.
+3. Marketing-channel integrations (with approval), visitor analytics, bundles, affiliates.
+
+---
+
+# Earlier report — Milestone 2
 
 ## Milestone 2 — completed features
 
@@ -47,7 +106,7 @@ Migration `0002`: new tables `subscriptions`, `password_reset_tokens`, `email_me
 - `tsc --noEmit` clean; `next build` clean (28 routes).
 - Browser walkthrough: help centre, help page, forgot password, register → set up 2FA with a real QR/TOTP → sign out → sign in with code; CEO: My security, integrations, email outbox, jobs (run now), help-page editor, finance (MRR + tax), plus all 11 earlier admin pages — **0 console errors**. Found and fixed a bug: signing out from the account page sent people to the sign-in page.
 
-## Known issues and limits (current)
+## Known issues and limits (milestone 2, superseded)
 
 1. **Not yet run against live services** (no credentials here): Stripe (checkout, Billing, Tax, portal), SMTP and S3 are built to their documented APIs and tested with signed fake webhooks, an SMTP outbox and moto, but each needs one end-to-end test with your accounts.
 2. **Stripe Tax** also needs activation and your tax registrations in the Stripe Dashboard; which registrations depends on your country of registration and where you sell.
@@ -58,7 +117,7 @@ Migration `0002`: new tables `subscriptions`, `password_reset_tokens`, `email_me
 7. Carried over: marketing-channel integrations, visitor analytics, bundle checkout, coupons/affiliates, image generation/translation, automated market data feeds, and policy settings that aren't yet read by the approval code.
 8. Data export/deletion (GDPR-style) requests are still manual.
 
-## Next milestone (Stage 5 — production deployment)
+## Next milestone (as planned at milestone 2)
 
 1. Connect your Stripe test account and run checkout, subscription, tax, refund and portal end to end; same for SMTP and the AI key.
 2. Staging environment (managed PostgreSQL with point-in-time recovery, Redis, S3 + CDN, TLS), deployment pipeline from CI, secrets in a secret manager.

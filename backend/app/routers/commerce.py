@@ -5,6 +5,7 @@ import secrets
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -16,8 +17,9 @@ from ..models import (
     DownloadEvent, Entitlement, Order, OrderItem, OrderStatus, PriceOption, Product, ProductFile, Stage,
     Subscription, SupportTicket, User, utcnow,
 )
-from ..security import RateLimiter, client_ip, create_token, decode_token, get_current_user
+from ..security import COOKIE_NAME, RateLimiter, client_ip, create_token, decode_token, get_current_user, verify_password
 from ..serializers import file_out, order_out, product_card, ticket_out
+from ..services import coupons, privacy
 from ..services import email as mail
 from ..services.payments import (
     ACCESS_STATUSES, PaymentsNotConfigured, PaymentVerificationError, RetryLater, get_gateway, process_event_detailed,
@@ -26,6 +28,7 @@ from ..services.storage import StorageError, get_storage
 
 router = APIRouter(tags=["commerce"])
 download_limiter = RateLimiter(limit=30, window_seconds=600, name="download")
+coupon_limiter = RateLimiter(limit=20, window_seconds=600, name="coupon")  # slows down code guessing
 
 
 class CheckoutItem(BaseModel):
@@ -36,6 +39,7 @@ class CheckoutIn(BaseModel):
     items: list[CheckoutItem] = Field(min_length=1, max_length=20)
     country: str | None = Field(default=None, min_length=2, max_length=2)
     campaign_code: str | None = Field(default=None, max_length=60)
+    coupon_code: str | None = Field(default=None, max_length=40)
 
 
 @router.post("/api/checkout", status_code=201)
@@ -85,6 +89,14 @@ def checkout(body: CheckoutIn, request: Request, user: User = Depends(get_curren
         raise HTTPException(400, "All items in one order must use the same currency")
     order.currency = currencies.pop()
     order.subtotal_cents = sum(i.unit_price_cents * i.quantity for i in order.items)
+    if body.coupon_code and body.coupon_code.strip():
+        if interval:
+            raise HTTPException(400, "Codes apply to one-time purchases, not subscriptions")
+        try:
+            coupon, order.discount_cents = coupons.discount_for(db, body.coupon_code, order.subtotal_cents, order.currency)
+        except coupons.CouponError as exc:
+            raise HTTPException(400, str(exc))
+        order.coupon_code = coupon.code
     order.total_cents = order.subtotal_cents - order.discount_cents
     order.customer = user
     if interval:
@@ -287,3 +299,52 @@ def create_ticket(body: TicketIn, request: Request, user: User = Depends(get_cur
 def my_tickets(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     return [ticket_out(t) for t in db.scalars(select(SupportTicket).where(SupportTicket.customer_id == user.id)
                                                .order_by(SupportTicket.created_at.desc()))]
+
+
+class CouponCheckIn(BaseModel):
+    code: str = Field(min_length=1, max_length=40)
+    subtotal_cents: int = Field(ge=0)
+    currency: str = Field(pattern="^[A-Z]{3}$")
+
+
+@router.post("/api/store/coupons/check")
+def check_coupon(body: CouponCheckIn, request: Request, db: Session = Depends(get_db)):
+    """Preview for the cart. The real discount is recomputed from server prices at checkout."""
+    coupon_limiter.check(client_ip(request))
+    try:
+        c, amount = coupons.discount_for(db, body.code, body.subtotal_cents, body.currency)
+    except coupons.CouponError as exc:
+        raise HTTPException(400, str(exc))
+    return {"code": c.code, "discount_cents": amount, "description": c.description}
+
+
+# ---------------------------------------------------------------- privacy: export & delete
+@router.get("/api/account/export")
+def export_my_data(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    data = privacy.export(db, user)
+    audit(db, user, "account.export", "user", user.id, request=request)
+    db.commit()
+    return JSONResponse(data, headers={"Content-Disposition": 'attachment; filename="nexora-my-data.json"',
+                                       "Cache-Control": "private, no-store"})
+
+
+class DeleteAccountIn(BaseModel):
+    password: str = Field(max_length=128)
+    confirm: str = Field(pattern="^DELETE$")
+
+
+@router.post("/api/account/delete")
+def delete_my_account(body: DeleteAccountIn, request: Request, user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)):
+    if not verify_password(body.password, user.password_hash):
+        raise HTTPException(400, "Password is incorrect")
+    uid = user.id
+    try:
+        privacy.delete_account(db, user)
+    except privacy.PrivacyError as exc:
+        raise HTTPException(409, str(exc))
+    audit(db, None, "account.deleted", "user", uid, request=request)  # no personal data in the log entry
+    db.commit()
+    response = JSONResponse({"ok": True, "message": "Your account has been deleted."})
+    response.delete_cookie(COOKIE_NAME, path="/")
+    return response

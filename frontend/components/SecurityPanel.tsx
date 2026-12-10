@@ -10,13 +10,34 @@ export function SecurityPanel() {
   const { session, refresh } = useSession();
   return (
     <div className="grid gap-6 md:grid-cols-2">
-      <MfaCard enabled={!!session?.user.mfa_enabled} mandatory={!!session?.is_staff && !!session?.mfa_setup_required} onChange={refresh} />
+      <MfaCard enabled={!!session?.user.mfa_enabled} codesLeft={session?.user.mfa_recovery_codes_left ?? 0}
+        mandatory={!!session?.is_staff && !!session?.mfa_setup_required} onChange={refresh} />
       <PasswordCard />
     </div>
   );
 }
 
-function MfaCard({ enabled, mandatory, onChange }: { enabled: boolean; mandatory: boolean; onChange: () => Promise<void> }) {
+function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
+  const text = `NEXORA AI recovery codes (each works once)\n\n${codes.join("\n")}\n`;
+  return (
+    <div className="space-y-3">
+      <Notice tone="warning">Save these recovery codes somewhere safe. Each one lets you sign in once if you lose your phone. They won&apos;t be shown again.</Notice>
+      <ul className="grid grid-cols-2 gap-2 rounded-lg bg-paper p-4 font-mono text-sm">{codes.map((c) => <li key={c} className="select-all">{c}</li>)}</ul>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="secondary" onClick={() => navigator.clipboard?.writeText(text)}>Copy</Button>
+        <Button size="sm" variant="secondary" onClick={() => {
+          const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+          a.download = "nexora-recovery-codes.txt"; a.click(); URL.revokeObjectURL(a.href);
+        }}>Download</Button>
+        <Button size="sm" onClick={onDone}>I&apos;ve saved them</Button>
+      </div>
+    </div>
+  );
+}
+
+function MfaCard({ enabled, codesLeft, mandatory, onChange }: { enabled: boolean; codesLeft: number; mandatory: boolean; onChange: () => Promise<void> }) {
+  const [codes, setCodes] = useState<string[] | null>(null);
+  const [regen, setRegen] = useState("");
   const [setup, setSetup] = useState<{ secret: string; otpauth_uri: string } | null>(null);
   const [qr, setQr] = useState<string | null>(null);
   const [code, setCode] = useState("");
@@ -31,7 +52,7 @@ function MfaCard({ enabled, mandatory, onChange }: { enabled: boolean; mandatory
   };
   const confirm = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(null); setBusy(true);
-    try { await api("/api/auth/mfa/enable", { method: "POST", json: { code } }); setSetup(null); setCode(""); await onChange(); }
+    try { const r = await api<{ recovery_codes: string[] }>("/api/auth/mfa/enable", { method: "POST", json: { code } }); setCodes(r.recovery_codes); setSetup(null); setCode(""); }
     catch (x) { setErr(x); } finally { setBusy(false); }
   };
   const disable = async (e: React.FormEvent) => {
@@ -42,6 +63,7 @@ function MfaCard({ enabled, mandatory, onChange }: { enabled: boolean; mandatory
 
   return (
     <Card title="Two-factor authentication" action={enabled ? <Badge tone="green">On</Badge> : <Badge tone="amber">Off</Badge>}>
+      {codes ? <RecoveryCodes codes={codes} onDone={async () => { setCodes(null); await onChange(); }} /> : <>
       {mandatory && !enabled && <Notice tone="warning">Two-factor authentication is required for staff accounts before the Command Center can be used.</Notice>}
       {!enabled && !setup && <>
         <p className="text-sm text-ink-2">Protect your account with a 6-digit code from an authenticator app (for example 1Password, Google Authenticator or Microsoft Authenticator) each time you sign in.</p>
@@ -58,6 +80,16 @@ function MfaCard({ enabled, mandatory, onChange }: { enabled: boolean; mandatory
       </form>}
       {enabled && <>
         <p className="text-sm text-ink-2">You&apos;ll be asked for a code from your authenticator app each time you sign in.</p>
+        <p className={`mt-2 text-sm ${codesLeft <= 3 ? "text-amber-800" : "text-ink-3"}`}>Recovery codes left: {codesLeft}</p>
+        <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={async (e) => {
+          e.preventDefault(); setErr(null);
+          try { setCodes((await api<{ recovery_codes: string[] }>("/api/auth/mfa/recovery-codes", { method: "POST", json: { code: regen } })).recovery_codes); setRegen(""); }
+          catch (x) { setErr(x); }
+        }}>
+          <label className="text-sm"><span className="mb-1 block text-ink-2">New recovery codes (current app code)</span>
+            <Input className="!w-40" inputMode="numeric" autoComplete="one-time-code" required value={regen} onChange={(e) => setRegen(e.target.value)} /></label>
+          <Button size="sm" variant="secondary" type="submit">Generate new codes</Button>
+        </form>
         {<form onSubmit={disable} className="mt-4 space-y-3 border-t border-line pt-4">
           <p className="text-sm font-medium">Turn off</p>
           <Field label="Password"><Input type="password" required value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" /></Field>
@@ -67,6 +99,7 @@ function MfaCard({ enabled, mandatory, onChange }: { enabled: boolean; mandatory
         </form>}
       </>}
       {!setup && !enabled && <ErrorNote error={err} />}
+      </>}
     </Card>
   );
 }

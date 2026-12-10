@@ -41,7 +41,18 @@ PASSWORD = "Correct-Horse-Battery-9"
 def schema():
     engine = get_engine()
     Base.metadata.drop_all(engine)
+    with engine.begin() as conn:
+        conn.execute(text("DROP TABLE IF EXISTS alembic_version"))
     Base.metadata.create_all(engine)
+    # record the schema as being at the latest migration (as `alembic upgrade head` would)
+    from alembic import command
+    from alembic.config import Config
+
+    here = os.path.dirname(__file__)
+    cfg = Config(os.path.join(here, "..", "alembic.ini"))
+    cfg.set_main_option("script_location", os.path.join(here, "..", "migrations"))
+    cfg.attributes["url"] = os.environ["DATABASE_URL"]
+    command.stamp(cfg, "head")
     yield
 
 

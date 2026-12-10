@@ -78,7 +78,7 @@ function HelpPages() {
   const [err, setErr] = useState<unknown>(null);
   const load = useCallback(() => { api<Policy[]>("/api/admin/policies").then(setDocs).catch(setErr); }, []);
   useEffect(() => { load(); }, [load]);
-  const needsReview = /\[DRAFT TEMPLATE|\[NUMBER\]/.test(f.body);
+  const needsReview = /\[(DRAFT TEMPLATE|NUMBER|LEGAL ENTITY|REGISTERED ADDRESS|SUPPORT EMAIL|STATEMENT)/.test(f.body);
   return (
     <div className="grid gap-6 lg:grid-cols-[1fr_2fr]">
       <Card title="Pages" action={<Button size="sm" variant="secondary" onClick={() => { setEditing(null); setF(blank); }}>New page</Button>}>

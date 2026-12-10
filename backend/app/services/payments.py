@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
+from . import coupons
 from ..models import Entitlement, Order, OrderItem, OrderStatus, PaymentEvent, PriceOption, Subscription, utcnow
 
 ACCESS_STATUSES = {"active", "trialing", "past_due"}  # past_due: Stripe is retrying payment; keep access meanwhile
@@ -69,6 +70,12 @@ class StripeGateway:
             api_key=self.secret_key, line_items=line_items, customer_email=order.customer.email,
             client_reference_id=order.number, metadata=meta, success_url=success_url, cancel_url=cancel_url,
         )
+        if order.discount_cents and not interval:
+            # a single-use Stripe coupon mirrors the server-computed discount so Stripe's receipt shows it
+            c = stripe.Coupon.create(api_key=self.secret_key, amount_off=order.discount_cents,
+                                     currency=order.currency.lower(), duration="once", max_redemptions=1,
+                                     name=(order.coupon_code or "Discount")[:40], metadata=meta)
+            params["discounts"] = [{"coupon": c["id"]}]
         if interval:
             params.update(mode="subscription", subscription_data={"metadata": meta})
         else:
@@ -212,6 +219,7 @@ def process_event_detailed(db: Session, event: dict) -> tuple[str, Order | None]
                 order.tax_cents = tax
                 order.payment_intent_id = _id(obj.get("payment_intent"))
                 sub = None
+                coupons.record_redemption(db, order.coupon_code)
                 if obj.get("mode") == "subscription":
                     sub = _create_subscription(db, order, obj)
                 _grant_entitlements(db, order, sub.id if sub else None)

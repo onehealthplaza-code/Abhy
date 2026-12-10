@@ -33,20 +33,24 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
   };
   const verify = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(null); setBusy(true);
-    try { await finish(await api<Session>("/api/auth/mfa/verify", { method: "POST", json: { mfa_token: mfaToken, code } })); }
+    try {
+      const s = await api<Session & { recovery_codes_left?: number }>("/api/auth/mfa/verify", { method: "POST", json: { mfa_token: mfaToken, code } });
+      if (s.recovery_codes_left !== undefined) alert(`You signed in with a recovery code. ${s.recovery_codes_left} left. Generate new codes under Security if you're running low.`);
+      await finish(s);
+    }
     catch (x) { setErr(x); setBusy(false); }
   };
 
   if (mfaToken) return (
     <div className="mx-auto max-w-md px-4 py-16">
       <h1 className="font-display text-3xl font-semibold tracking-tight">Two-factor authentication</h1>
-      <p className="mt-2 text-sm text-ink-3">Enter the 6-digit code from your authenticator app.</p>
+      <p className="mt-2 text-sm text-ink-3">Enter the 6-digit code from your authenticator app, or one of your recovery codes.</p>
       <form onSubmit={verify} className="mt-8 space-y-4">
-        <Field label="Authentication code"><Input autoFocus inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,8}" required value={code} onChange={(e) => setCode(e.target.value)} /></Field>
+        <Field label="Authentication or recovery code"><Input autoFocus autoComplete="one-time-code" minLength={6} maxLength={20} required value={code} onChange={(e) => setCode(e.target.value)} /></Field>
         <ErrorNote error={err} />
         <Button type="submit" size="lg" className="w-full" loading={busy}>Verify</Button>
       </form>
-      <p className="mt-6 text-center text-sm text-ink-3">Lost your authenticator? Ask an administrator to reset two-factor authentication on your account.</p>
+      <p className="mt-6 text-center text-sm text-ink-3">Lost your phone and your recovery codes? Staff: ask an administrator to reset two-factor authentication. Customers: contact support.</p>
     </div>
   );
 

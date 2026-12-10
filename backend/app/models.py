@@ -100,6 +100,9 @@ class User(TimestampMixin, Base):
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     # tokens issued before this moment are rejected (password reset / change, MFA reset)
     tokens_valid_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # sha256 hashes of single-use 2FA recovery codes; a used code is removed from the list
+    mfa_recovery_hashes: Mapped[list] = mapped_column(JSON, default=list)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # account deleted at customer's request
 
 
 class AuditLog(Base):
@@ -328,6 +331,7 @@ class Order(TimestampMixin, Base):
     recovery_email_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     country: Mapped[str | None] = mapped_column(String(2))
     campaign_code: Mapped[str | None] = mapped_column(String(60))
+    coupon_code: Mapped[str | None] = mapped_column(String(40))
     payment_provider: Mapped[str | None] = mapped_column(String(30))
     payment_session_id: Mapped[str | None] = mapped_column(String(255), index=True)
     payment_intent_id: Mapped[str | None] = mapped_column(String(255), index=True)
@@ -384,6 +388,25 @@ class Subscription(TimestampMixin, Base):
     cancel_at_period_end: Mapped[bool] = mapped_column(Boolean, default=False)
     canceled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     is_sample: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Coupon(TimestampMixin, Base):
+    """Discount code for one-time purchases. Either percent_off or amount_off_cents (+ currency)."""
+
+    __tablename__ = "coupons"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(40), unique=True)  # stored upper-case
+    description: Mapped[str] = mapped_column(String(300), default="")
+    percent_off: Mapped[int | None] = mapped_column(Integer)  # 1..100
+    amount_off_cents: Mapped[int | None] = mapped_column(Integer)
+    currency: Mapped[str | None] = mapped_column(String(3))
+    min_subtotal_cents: Mapped[int] = mapped_column(Integer, default=0)
+    max_redemptions: Mapped[int | None] = mapped_column(Integer)
+    redeemed_count: Mapped[int] = mapped_column(Integer, default=0)  # counted only when an order is paid
+    starts_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
 
 class PasswordResetToken(Base):

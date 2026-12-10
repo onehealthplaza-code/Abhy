@@ -11,6 +11,8 @@ from sqlalchemy import text
 
 from .config import get_settings
 from .db import SessionLocal
+from .security import get_redis
+from .services.storage import get_storage
 from .observability import configure_logging, init_sentry, new_request_id, request_id_var
 from .routers import auth, business, commerce, factory, operations, store
 from .services.ai.agents import ensure_agents
@@ -72,6 +74,33 @@ def create_app() -> FastAPI:
 
     for r in (auth.router, store.router, commerce.router, factory.router, operations.router, business.router):
         app.include_router(r)
+
+    @app.get("/api/health/ready")
+    def ready():
+        """Readiness for load balancers: database, shared cache and file storage all reachable."""
+        checks: dict[str, str] = {}
+        try:
+            with SessionLocal() as db:
+                db.execute(text("select 1"))
+                rev = db.execute(text("select version_num from alembic_version")).scalar()
+            checks["database"] = f"ok (schema {rev})"
+        except Exception as exc:  # noqa: BLE001
+            checks["database"] = f"error: {exc.__class__.__name__}"
+        if settings.redis_url:
+            r = get_redis()
+            try:
+                checks["redis"] = "ok" if r is not None and r.ping() else "error: unavailable"
+            except Exception as exc:  # noqa: BLE001
+                checks["redis"] = f"error: {exc.__class__.__name__}"
+        try:
+            st = get_storage()
+            if settings.storage_backend == "s3":
+                st.client.head_bucket(Bucket=st.bucket)
+            checks["storage"] = "ok"
+        except Exception as exc:  # noqa: BLE001
+            checks["storage"] = f"error: {exc.__class__.__name__}"
+        ok = all(v.startswith("ok") for v in checks.values())
+        return JSONResponse(status_code=200 if ok else 503, content={"status": "ok" if ok else "degraded", "checks": checks})
 
     @app.get("/api/health")
     def health():

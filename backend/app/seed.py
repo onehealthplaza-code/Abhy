@@ -238,10 +238,18 @@ POLICY_TEMPLATES = [
     ("subscriptions", "Subscriptions and billing",
      "Subscriptions renew automatically each month or year. Cancel any time from Account > Subscriptions; access "
      "continues until the end of the paid period. Taxes, where applicable, are calculated at checkout."),
+    ("terms", "Terms of sale",
+     "[DRAFT TEMPLATE - must be completed with your legal entity name, registered address, governing law and consumer "
+     "rights for the countries you sell to, then reviewed by a lawyer before publishing]\n\n"
+     "These terms apply to purchases from [LEGAL ENTITY NAME], [REGISTERED ADDRESS]. Prices are shown before tax; "
+     "applicable tax is calculated at checkout. Digital products are supplied immediately after payment is confirmed. "
+     "[STATEMENT ON THE STATUTORY WITHDRAWAL RIGHT FOR DIGITAL CONTENT IN YOUR JURISDICTIONS]. Licences are described on "
+     "each product page. Contact: [SUPPORT EMAIL]."),
     ("privacy", "Privacy notice",
      "[DRAFT TEMPLATE - must be completed with your legal entity, address, data-protection contact and the laws that apply]\n\n"
      "We collect your email, name, country and order history to deliver purchases and provide support. Payments are "
-     "processed by Stripe; we never see or store card numbers."),
+     "processed by Stripe; we never see or store card numbers. You can download all your data or delete your account "
+     "at any time from Account > Security. Paid orders are kept, without your name or email, for tax records."),
 ]
 
 

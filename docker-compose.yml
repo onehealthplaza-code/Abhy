@@ -29,9 +29,9 @@ services:
     command: ["python", "-m", "app.jobs", "all", "--loop", "900"]
     depends_on: [api]
   web:
-    build: ./frontend
-    environment:
-      API_INTERNAL_URL: http://api:8000
+    build:
+      context: ./frontend
+      args: { API_INTERNAL_URL: "http://api:8000" }  # fixed at build time by Next.js
     depends_on: [api]
     ports: ["3000:3000"]
 volumes:

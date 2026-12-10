@@ -91,7 +91,7 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
 
 class MfaLoginIn(BaseModel):
     mfa_token: str
-    code: str = Field(min_length=6, max_length=8)
+    code: str = Field(min_length=6, max_length=20)  # 6-digit app code or a recovery code (xxxxxxxx-xxxxxxxx)
 
 
 def _check_code(user: User | None, code: str) -> bool:
@@ -99,19 +99,51 @@ def _check_code(user: User | None, code: str) -> bool:
     return bool(secret and verify_totp(secret, code))
 
 
+RECOVERY_CODE_COUNT = 10
+
+
+def _norm_recovery(code: str) -> str:
+    return code.strip().lower().replace("-", "").replace(" ", "")
+
+
+def _new_recovery_codes(user: User) -> list[str]:
+    """10 single-use codes, shown once; only their hashes are stored."""
+    codes = [f"{secrets.token_hex(2)}{secrets.token_hex(2)}-{secrets.token_hex(2)}{secrets.token_hex(2)}" for _ in range(RECOVERY_CODE_COUNT)]
+    user.mfa_recovery_hashes = [_hash_token(_norm_recovery(c)) for c in codes]
+    return codes
+
+
+def _use_recovery_code(user: User, code: str) -> bool:
+    h = _hash_token(_norm_recovery(code))
+    remaining = list(user.mfa_recovery_hashes or [])
+    if h not in remaining:
+        return False
+    remaining.remove(h)
+    user.mfa_recovery_hashes = remaining  # reassign so the JSON change is persisted
+    return True
+
+
 @router.post("/mfa/verify")
 def mfa_verify(body: MfaLoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
     data = decode_token(body.mfa_token, "mfa")
     mfa_limiter.check(f"user:{data['sub']}")
     user = db.get(User, int(data["sub"]))
-    if not user or not user.is_active or not user.mfa_enabled or not _check_code(user, body.code):
+    via = "app"
+    ok = bool(user and user.is_active and user.mfa_enabled)
+    if ok and not _check_code(user, body.code):
+        ok, via = _use_recovery_code(user, body.code), "recovery_code"
+    if not ok:
         audit(db, None, "auth.mfa_failed", "user", data["sub"], request=request)
         db.commit()
         raise HTTPException(401, "Invalid authentication code")
     user.last_login_at = utcnow()
-    audit(db, user, "auth.login", "user", user.id, {"mfa": True}, request)
+    audit(db, user, "auth.login", "user", user.id, {"mfa": via,
+          "recovery_codes_left": len(user.mfa_recovery_hashes or [])}, request)
     db.commit()
-    return _session_response(response, user)
+    out = _session_response(response, user)
+    if via == "recovery_code":
+        out["recovery_codes_left"] = len(user.mfa_recovery_hashes or [])
+    return out
 
 
 @router.post("/mfa/setup")
@@ -137,10 +169,24 @@ def mfa_enable(body: CodeIn, request: Request, response: Response, user: User = 
     if not _check_code(user, body.code):
         raise HTTPException(400, "That code is not valid. Check your authenticator app's clock and try again.")
     user.mfa_enabled = True
+    codes = _new_recovery_codes(user)
     user.tokens_valid_after = utcnow()  # signs out other sessions
     audit(db, user, "auth.mfa_enabled", "user", user.id, request=request)
     db.commit()
-    return _session_response(response, user)
+    return {**_session_response(response, user), "recovery_codes": codes}
+
+
+@router.post("/mfa/recovery-codes")
+def regenerate_recovery_codes(body: CodeIn, request: Request, user: User = Depends(get_current_user),
+                              db: Session = Depends(get_db)):
+    """Replace all recovery codes (old ones stop working). Needs a current app code."""
+    mfa_limiter.check(f"user:{user.id}")
+    if not user.mfa_enabled or not _check_code(user, body.code):
+        raise HTTPException(400, "That code is not valid")
+    codes = _new_recovery_codes(user)
+    audit(db, user, "auth.mfa_recovery_codes_regenerated", "user", user.id, request=request)
+    db.commit()
+    return {"recovery_codes": codes}
 
 
 class MfaDisableIn(BaseModel):
@@ -156,7 +202,7 @@ def mfa_disable(body: MfaDisableIn, request: Request, response: Response, user: 
     mfa_limiter.check(f"user:{user.id}")
     if not verify_password(body.password, user.password_hash) or not _check_code(user, body.code):
         raise HTTPException(400, "Password or code is incorrect")
-    user.mfa_enabled, user.mfa_secret_enc = False, None
+    user.mfa_enabled, user.mfa_secret_enc, user.mfa_recovery_hashes = False, None, []
     user.tokens_valid_after = utcnow()
     audit(db, user, "auth.mfa_disabled", "user", user.id, request=request)
     db.commit()

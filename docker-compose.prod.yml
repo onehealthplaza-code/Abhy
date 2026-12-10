@@ -1,0 +1,67 @@
+# Single-server production stack: HTTPS (Caddy) -> web (Next.js) -> api (FastAPI) -> PostgreSQL / Redis,
+# plus the jobs worker. Only Caddy is reachable from the internet.
+#
+#   cp .env.example .env   # fill in production values; run scripts/preflight.sh
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml exec api python -m app.seed   # first deploy only
+#
+# For larger scale use managed PostgreSQL/Redis and S3 instead of the db/redis services and local volume.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: nexora
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: nexora
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U nexora"], interval: 5s, retries: 20 }
+  redis:
+    image: redis:7
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: [redisdata:/data]
+    healthcheck: { test: ["CMD", "redis-cli", "ping"], interval: 5s, retries: 20 }
+  api:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment: &backend_env
+      NEXORA_ENV: production
+      LOG_FORMAT: json
+      DATABASE_URL: postgresql+psycopg://nexora:${POSTGRES_PASSWORD}@db:5432/nexora
+      REDIS_URL: redis://redis:6379/0
+      PUBLIC_BASE_URL: https://${DOMAIN:?set DOMAIN in .env}
+      CORS_ORIGINS: https://${DOMAIN}
+    volumes: [storage:/data/storage]
+    depends_on: { db: { condition: service_healthy }, redis: { condition: service_healthy } }
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment: *backend_env
+    command: ["python", "-m", "app.jobs", "all", "--loop", "900"]
+    volumes: [storage:/data/storage]
+    depends_on: [api]
+  web:
+    build:
+      context: ./frontend
+      args: { API_INTERNAL_URL: "http://api:8000" }
+    restart: unless-stopped
+    depends_on: [api]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment: { DOMAIN: "${DOMAIN}" }
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [web]
+volumes:
+  pgdata:
+  redisdata:
+  storage:
+  caddy_data:
+  caddy_config:

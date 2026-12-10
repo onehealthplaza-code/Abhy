@@ -169,14 +169,18 @@ Only the CEO can create or modify CEO accounts. Nobody can change their own role
 | 004 | **Stripe Checkout (hosted)** | PCI scope stays with Stripe; supports 135+ currencies and local payment methods; signed webhooks. Swap-in point: `services/payments.py`. |
 | 005 | **Model-agnostic `AIProvider` interface** | One class per provider; costs captured from token usage; tests inject a fake provider; no vendor lock-in. |
 | 006 | **Agents produce drafts, humans apply** | Prevents unreviewed AI content reaching customers; optimistic locking prevents conflicting records; no agent has a financial write path. |
-| 007 | **In-process rate limiter** for MVP | Zero dependencies. Multi-instance deployments must switch to Redis (already in docker-compose). |
+| 007 | **In-process rate limiter** for MVP (superseded in milestone 2: Redis-backed, in-process fallback for development) | Zero dependencies. Multi-instance deployments must use Redis. |
 | 008 | **Private local storage behind a storage interface** | Same `put/path_for/delete` contract as S3/GCS; files are only served through authorised endpoints. |
 | 009 | **Computed, not generated, executive answers** | The assistant maps questions to SQL-backed analyses, so it cannot invent figures. An LLM may later phrase answers, but only from the computed rows. |
 | 010 | **Alembic migrations** (superseded `create_all` in milestone 2) | Every schema change is a reviewed migration; a test asserts migrations reproduce the models exactly. |
 | 011 | **Payment provider is the source of truth for subscriptions** | Access, MRR and renewals come only from signed Stripe events; out-of-order events are retried (409), never guessed. |
 | 012 | **Support assistant is retrieval-grounded and action-free** | Answers only from published pages and public listing text, must cite sources, and hands refunds/cancellations to humans. |
 | 013 | **Email outbox records real delivery outcome** | `sent` / `failed` / `not_configured` — the system never claims an email was sent when it wasn't. |
-| 011 | Vector search deferred | No retrieval workload exists yet; pgvector on the same PostgreSQL is the planned path when the support assistant and RAG over product docs ship. |
+| 014 | Vector search deferred | No retrieval workload exists yet; pgvector on the same PostgreSQL is the planned path when the support assistant and RAG over product docs ship. |
+| 015 | **Discounts are applied by Stripe, not only by us** | A single-use Stripe coupon per checkout keeps the charged amount equal to the order total the webhook verifies; redemptions count only on confirmed payment. |
+| 016 | **Account deletion anonymises, never deletes financial records** | Personal data is removed or replaced; paid orders stay (tax/accounting obligations) without identifying the person. |
+| 017 | **Fail closed in production** | The API refuses to start with unsafe configuration; publishing pages with template placeholders is refused; `preflight` is the go-live gate. |
+| 018 | **Single-server Docker Compose + Caddy** for launch | Smallest operable footprint with automatic TLS; the same images run on managed PostgreSQL/Redis/S3 when scale requires it. |
 
 ---
 
@@ -188,4 +192,4 @@ Only the CEO can create or modify CEO accounts. Nobody can change their own role
 | 2 | MVP: auth, CEO dashboard, product management, AI workspace, asset library, approval, storefront, product pages, accounts, checkout architecture, secure delivery | **Done** |
 | 3 | End-to-end lifecycle tests | **Done** (21 automated tests incl. idea → paid → download → refund) |
 | 4 | Marketing, CRM, finance, agents | **Core done**; integrations outstanding (see STATUS.md) |
-| 5 | Production hardening & deployment | **Partly done** (Docker, CI, backups, production guard); migrations, S3, Redis limiter, monitoring outstanding |
+| 5 | Production hardening & deployment | **Done in code** (migrations, S3, Redis limiter, monitoring, 2FA recovery, data rights, production compose with HTTPS, preflight, CI image publishing); go-live needs the business's accounts and legal texts — see LAUNCH.md |

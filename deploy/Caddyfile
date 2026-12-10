@@ -1,0 +1,19 @@
+# Public entry point. Caddy obtains and renews the TLS certificate for $DOMAIN automatically
+# (the domain's DNS A/AAAA record must point at this server, ports 80 and 443 open).
+{$DOMAIN} {
+	encode zstd gzip
+	# The web tier serves pages and proxies /api/* (including the Stripe webhook) to the API.
+	reverse_proxy web:3000
+	request_body {
+		max_size 250MB
+	}
+	log {
+		output stdout
+		format json
+	}
+}
+
+# Redirect www to the bare domain
+www.{$DOMAIN} {
+	redir https://{$DOMAIN}{uri} permanent
+}

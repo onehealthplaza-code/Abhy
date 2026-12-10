@@ -1,7 +1,9 @@
 """Executive dashboard, assistant, orders, CRM & support, finance, AI agents and governance."""
 from __future__ import annotations
 
-from datetime import date, timedelta
+import re
+
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, EmailStr, Field
@@ -13,7 +15,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..models import (
     STAFF_ROLES, AgentDefinition, AgentRun, AuditLog, Entitlement, ExchangeRate, Expense, NewsletterSubscriber, Order,
-    EmailMessage, JobRun, OrderStatus, PolicyDocument, Product, Review, Role, SupportTicket, SystemSetting, User, utcnow,
+    Coupon, EmailMessage, JobRun, OrderStatus, PolicyDocument, Product, Review, Role, SupportTicket, SystemSetting, User, utcnow,
 )
 from ..security import PERMISSIONS, get_current_user, hash_password, require
 from ..serializers import order_out, run_out, ticket_out, user_out
@@ -402,7 +404,7 @@ def reset_user_mfa(user_id: int, request: Request, user: User = Depends(require(
         raise HTTPException(400, "Ask another administrator to reset your own two-factor authentication")
     if u.role == Role.ceo and user.role != Role.ceo:
         raise HTTPException(403, "Only the CEO can change CEO accounts")
-    u.mfa_enabled, u.mfa_secret_enc, u.tokens_valid_after = False, None, utcnow()
+    u.mfa_enabled, u.mfa_secret_enc, u.mfa_recovery_hashes, u.tokens_valid_after = False, None, [], utcnow()
     audit(db, user, "user.mfa_reset", "user", u.id, request=request)
     db.commit()
     return user_out(u)
@@ -511,6 +513,14 @@ class PolicyIn(BaseModel):
     is_published: bool = False
 
 
+PLACEHOLDER = re.compile(r"\[(DRAFT TEMPLATE|NUMBER|LEGAL ENTITY|REGISTERED ADDRESS|SUPPORT EMAIL|STATEMENT)")
+
+
+def _check_publishable(body: "PolicyIn") -> None:
+    if body.is_published and PLACEHOLDER.search(body.body):
+        raise HTTPException(422, "This page still contains template placeholders in [BRACKETS]; complete it before publishing")
+
+
 def _policy_out(d: PolicyDocument) -> dict:
     return {"id": d.id, "slug": d.slug, "title": d.title, "body": d.body, "is_published": d.is_published,
             "updated_at": d.updated_at.isoformat(), "updated_by": d.updated_by}
@@ -524,6 +534,7 @@ def admin_policies(user: User = Depends(require("support:write")), db: Session =
 @router.post("/policies", status_code=201)
 def create_policy(body: PolicyIn, request: Request, user: User = Depends(require("support:write")),
                   db: Session = Depends(get_db)):
+    _check_publishable(body)
     if db.scalar(select(PolicyDocument).where(PolicyDocument.slug == body.slug)):
         raise HTTPException(409, "A page with this slug already exists")
     d = PolicyDocument(**body.model_dump(), updated_by=user.id)
@@ -537,6 +548,7 @@ def create_policy(body: PolicyIn, request: Request, user: User = Depends(require
 @router.put("/policies/{policy_id}")
 def update_policy(policy_id: int, body: PolicyIn, request: Request, user: User = Depends(require("support:write")),
                   db: Session = Depends(get_db)):
+    _check_publishable(body)
     d = db.get(PolicyDocument, policy_id)
     if not d:
         raise HTTPException(404, "Page not found")
@@ -560,3 +572,73 @@ def delete_policy(policy_id: int, request: Request, user: User = Depends(require
     audit(db, user, "policy.delete", "policy", d.id, {"slug": d.slug}, request)
     db.delete(d)
     db.commit()
+
+
+# ---------------------------------------------------------------- coupons
+class CouponIn(BaseModel):
+    code: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    description: str = Field(default="", max_length=300)
+    percent_off: int | None = Field(default=None, ge=1, le=100)
+    amount_off_cents: int | None = Field(default=None, ge=1)
+    currency: str | None = Field(default=None, pattern="^[A-Z]{3}$")
+    min_subtotal_cents: int = Field(default=0, ge=0)
+    max_redemptions: int | None = Field(default=None, ge=1)
+    starts_at: datetime | None = None
+    expires_at: datetime | None = None
+    is_active: bool = True
+
+
+def _coupon_out(c: Coupon) -> dict:
+    return {"id": c.id, "code": c.code, "description": c.description, "percent_off": c.percent_off,
+            "amount_off_cents": c.amount_off_cents, "currency": c.currency, "min_subtotal_cents": c.min_subtotal_cents,
+            "max_redemptions": c.max_redemptions, "redeemed_count": c.redeemed_count,
+            "starts_at": c.starts_at.isoformat() if c.starts_at else None,
+            "expires_at": c.expires_at.isoformat() if c.expires_at else None, "is_active": c.is_active}
+
+
+def _validate_coupon(body: CouponIn) -> None:
+    if (body.percent_off is None) == (body.amount_off_cents is None):
+        raise HTTPException(400, "Set either a percentage or a fixed amount off")
+    if body.amount_off_cents is not None and not body.currency:
+        raise HTTPException(400, "A fixed amount off needs a currency")
+    if body.starts_at and body.expires_at and body.expires_at <= body.starts_at:
+        raise HTTPException(400, "The end date must be after the start date")
+
+
+@router.get("/coupons")
+def list_coupons(user: User = Depends(require("marketing:write")), db: Session = Depends(get_db)):
+    return [_coupon_out(c) for c in db.scalars(select(Coupon).order_by(Coupon.created_at.desc()))]
+
+
+@router.post("/coupons", status_code=201)
+def create_coupon(body: CouponIn, request: Request, user: User = Depends(require("marketing:approve")),
+                  db: Session = Depends(get_db)):
+    """Creating a discount changes what customers pay, so it needs CEO/admin approval rights."""
+    _validate_coupon(body)
+    code = body.code.upper()
+    if db.scalar(select(Coupon).where(func.upper(Coupon.code) == code)):
+        raise HTTPException(409, "This code already exists")
+    c = Coupon(**{**body.model_dump(), "code": code}, created_by=user.id)
+    db.add(c)
+    db.flush()
+    audit(db, user, "coupon.create", "coupon", c.id, body.model_dump(mode="json"), request)
+    db.commit()
+    return _coupon_out(c)
+
+
+@router.put("/coupons/{coupon_id}")
+def update_coupon(coupon_id: int, body: CouponIn, request: Request, user: User = Depends(require("marketing:approve")),
+                  db: Session = Depends(get_db)):
+    _validate_coupon(body)
+    c = db.get(Coupon, coupon_id)
+    if not c:
+        raise HTTPException(404, "Coupon not found")
+    if body.code.upper() != c.code:
+        raise HTTPException(400, "A code cannot be renamed; create a new one")
+    before = _coupon_out(c)
+    for k, v in body.model_dump().items():
+        if k != "code":
+            setattr(c, k, v)
+    audit(db, user, "coupon.update", "coupon", c.id, {"before": before}, request)
+    db.commit()
+    return _coupon_out(c)
