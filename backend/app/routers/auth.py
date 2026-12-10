@@ -16,7 +16,7 @@ from ..models import STAFF_ROLES, PasswordResetToken, Role, User, utcnow
 from ..security import (
     COOKIE_NAME, client_ip, create_access_token, create_token, decode_token, decrypt_secret, encrypt_secret,
     get_current_user, get_optional_user, hash_password, login_limiter, mfa_limiter, new_totp_secret, permissions_for,
-    reset_limiter, totp_uri, verify_password, verify_totp,
+    reset_limiter, totp_step, totp_uri, verify_password,
 )
 from ..serializers import user_out
 from ..services import email as mail
@@ -95,8 +95,14 @@ class MfaLoginIn(BaseModel):
 
 
 def _check_code(user: User | None, code: str) -> bool:
+    """Accepts each authenticator code once: a code (or an older one) that was already used is refused,
+    so a code seen over someone's shoulder or in a log can't be replayed within its validity window."""
     secret = decrypt_secret(user.mfa_secret_enc) if user and user.mfa_secret_enc else None
-    return bool(secret and verify_totp(secret, code))
+    step = totp_step(secret, code) if secret else None
+    if step is None or (user.mfa_last_step is not None and step <= user.mfa_last_step):
+        return False
+    user.mfa_last_step = step
+    return True
 
 
 RECOVERY_CODE_COUNT = 10
@@ -152,6 +158,7 @@ def mfa_setup(user: User = Depends(get_current_user), db: Session = Depends(get_
         raise HTTPException(409, "Two-factor authentication is already enabled")
     secret = new_totp_secret()
     user.mfa_secret_enc = encrypt_secret(secret)
+    user.mfa_last_step = None  # new secret: start the replay guard afresh
     db.commit()
     return {"secret": secret, "otpauth_uri": totp_uri(secret, user.email)}
 

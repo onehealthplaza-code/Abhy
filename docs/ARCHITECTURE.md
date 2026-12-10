@@ -21,7 +21,7 @@ NEXORA AI is the operating system for a company that **creates original digital 
 | 2 | Market Intelligence | Record opportunities; explainable 8-factor score; dated sources; verified vs hypothesis; confidence | **Built** (manual + agent entry; automated web research not yet) |
 | 3 | Product Factory | 11-stage workflow with gates, 8 workspaces, all product fields, files, pricing, versions, save-and-resume | **Built** |
 | 4 | Content & Creative Studio | Asset library with ownership, licence, versions, product links, mandatory review | **Built** (AI writing via agents; image generation not yet) |
-| 5 | Brand & Catalog | Multiple brands, category tree, tags, packages/licences, promos, versions, related/upsell/cross-sell/bundle relations | **Built** (bundle *checkout* not yet) |
+| 5 | Brand & Catalog | Multiple brands, category tree, tags, packages/licences, promos, versions, related/upsell/cross-sell/bundle relations, bundle checkout | **Built** |
 | 6 | Public Marketplace | Home, catalog search/filter, product pages, previews, cart, Stripe checkout, confirmation, library, protected downloads, history, refund requests | **Built** (subscriptions not yet) |
 | 7 | Marketing | Campaigns with tracking codes, approval, ROI; AI launch copy | **Partial** (no external publishing integrations, affiliates, abandoned-cart emails) |
 | 8 | CRM | Profiles, purchase history, segments, LTV, tickets, complaints, refunds, review moderation | **Built** (AI support assistant agent defined, no customer-facing chat yet) |

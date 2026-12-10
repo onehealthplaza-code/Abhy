@@ -169,7 +169,10 @@ def test_export_and_delete_account(client, ceo, customer, monkeypatch):
 def test_readiness(client):
     r = client.get("/api/health/ready")
     assert r.status_code == 200, r.text
-    assert r.json()["checks"]["database"].startswith("ok (schema 0003")
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    head = ScriptDirectory.from_config(Config("alembic.ini")).get_current_head()
+    assert r.json()["checks"]["database"] == f"ok (schema {head})"
     assert r.json()["checks"]["storage"] == "ok"
 
 

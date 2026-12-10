@@ -12,6 +12,7 @@ from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Date,
     DateTime,
@@ -102,6 +103,7 @@ class User(TimestampMixin, Base):
     tokens_valid_after: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # sha256 hashes of single-use 2FA recovery codes; a used code is removed from the list
     mfa_recovery_hashes: Mapped[list] = mapped_column(JSON, default=list)
+    mfa_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)  # last accepted TOTP time step (replay guard)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # account deleted at customer's request
 
 

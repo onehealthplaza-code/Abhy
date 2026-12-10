@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import logging
 import time
 from collections import defaultdict, deque
@@ -119,9 +120,25 @@ def new_totp_secret() -> str:
     return pyotp.random_base32()
 
 
-def verify_totp(secret: str, code: str) -> bool:
+def _now() -> datetime:  # replaced by the test suite's clock
+    return datetime.now(timezone.utc)
+
+
+def totp_step(secret: str, code: str) -> int | None:
+    """The 30-second time step the code belongs to (now, or one step either side), or None if it doesn't match."""
     code = (code or "").strip().replace(" ", "")
-    return code.isdigit() and len(code) == 6 and pyotp.TOTP(secret).verify(code, valid_window=1)
+    if not (code.isdigit() and len(code) == 6):
+        return None
+    totp = pyotp.TOTP(secret)
+    current = totp.timecode(_now())
+    for step in (current, current - 1, current + 1):
+        if hmac.compare_digest(totp.generate_otp(step), code):
+            return step
+    return None
+
+
+def verify_totp(secret: str, code: str) -> bool:
+    return totp_step(secret, code) is not None
 
 
 def totp_uri(secret: str, email: str) -> str:

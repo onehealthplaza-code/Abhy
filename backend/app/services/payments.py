@@ -8,6 +8,8 @@ canceled/unpaid and restored if it becomes active again.
 """
 from __future__ import annotations
 
+import time
+
 import json
 import secrets
 from datetime import datetime, timezone
@@ -17,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from . import coupons
+from . import bundles, coupons
 from ..models import Entitlement, Order, OrderItem, OrderStatus, PaymentEvent, PriceOption, Subscription, utcnow
 
 ACCESS_STATUSES = {"active", "trialing", "past_due"}  # past_due: Stripe is retrying payment; keep access meanwhile
@@ -76,6 +78,8 @@ class StripeGateway:
                                      currency=order.currency.lower(), duration="once", max_redemptions=1,
                                      name=(order.coupon_code or "Discount")[:40], metadata=meta)
             params["discounts"] = [{"coupon": c["id"]}]
+            # the code is reserved for this checkout only as long as the session can be paid (see services/coupons.py)
+            params["expires_at"] = int(time.time()) + coupons.RESERVATION_MINUTES * 60
         if interval:
             params.update(mode="subscription", subscription_data={"metadata": meta})
         else:
@@ -118,10 +122,12 @@ def get_gateway() -> StripeGateway:
 def _grant_entitlements(db: Session, order: Order, subscription_id: int | None = None) -> None:
     existing = {e.product_id for e in db.scalars(select(Entitlement).where(Entitlement.order_id == order.id))}
     for item in order.items:
-        if item.product_id not in existing:
-            db.add(Entitlement(customer_id=order.customer_id, product_id=item.product_id, order_id=order.id,
-                               license_type=item.license_type, subscription_id=subscription_id))
-            existing.add(item.product_id)
+        # a bundle grants itself plus every product it includes, all on this order (refunds revoke them together)
+        for pid in [item.product_id, *bundles.included_ids(db, item.product_id)]:
+            if pid not in existing:
+                db.add(Entitlement(customer_id=order.customer_id, product_id=pid, order_id=order.id,
+                                   license_type=item.license_type, subscription_id=subscription_id))
+                existing.add(pid)
 
 
 def _revoke_entitlements(db: Session, order: Order) -> None:

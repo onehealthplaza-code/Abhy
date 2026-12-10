@@ -26,7 +26,11 @@ All configuration is via environment variables (template: `.env.example`). Secre
 
 ## Discount codes
 
-Marketing → Discount codes (create/edit needs `marketing:approve`). A code is a percentage or a fixed amount in one currency, with optional minimum order, dates and redemption limit. At checkout the discount is sent to Stripe as a single-use coupon, so the charged amount always matches the order the webhook verifies. Redemptions are counted when payment is confirmed; codes cannot be used on subscriptions.
+Marketing → Discount codes (create/edit needs `marketing:approve`). A code is a percentage or a fixed amount in one currency, with optional minimum order, dates and redemption limit. At checkout the discount is sent to Stripe as a single-use coupon, so the charged amount always matches the order the webhook verifies. Redemptions are counted when payment is confirmed, and a limited code is reserved for 60 minutes while a checkout using it is open; codes cannot be used on subscriptions.
+
+## Bundles
+
+In the Factory, open the bundle product → Relations and add each included product as *Bundle item*; give the bundle its own price. Customers then get every included product in their library when the bundle's payment is confirmed. Keep all included products published: the bundle cannot be bought while one is unpublished or a sample.
 
 ## Connecting the AI provider
 

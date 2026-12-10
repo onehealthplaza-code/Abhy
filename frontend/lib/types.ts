@@ -16,6 +16,7 @@ export type ProductPublic = ProductCard & {
   license_summary: string; version: number; price_options: Price[]; previews: FileInfo[]; deliverable_formats: string[];
   reviews: { id: number; rating: number; title: string; body: string; verified_purchase: boolean; author: string; created_at: string }[];
   related: (ProductCard & { relation: string })[];
+  bundle_items?: ProductCard[];
 };
 export type User = { id: number; email: string; full_name: string; role: string; is_active: boolean; country: string | null; created_at: string; is_sample: boolean; last_login_at: string | null; mfa_enabled: boolean; mfa_recovery_codes_left?: number };
 export type Session = { user: User; permissions: string[]; is_staff: boolean; mfa_setup_required: boolean };

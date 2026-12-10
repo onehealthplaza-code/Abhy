@@ -1,7 +1,22 @@
 # Implementation status
 
-Latest: **Stage 5 — production readiness** (10 December 2026). Earlier reports follow below; the known-issues list in this
-section supersedes theirs.
+Latest: **Milestone 6 — security fixes and bundles** (10 December 2026), on top of Stage 5 below. The known-issues list in
+the Stage 5 section is updated to match.
+
+## Milestone 6 — completed features
+
+| Area | What now works (tested) |
+|---|---|
+| 2FA replay guard | Each authenticator code is accepted once. A code that was already used (or an older one) is refused even inside its validity window, so a code seen over a shoulder or in a log cannot be replayed. Recovery codes are unchanged. |
+| Discount-code reservations | A limited code is reserved while a checkout using it is open: at checkout the code is locked and paid uses plus other customers' open checkouts must stay under the limit. Checkouts with a code expire after 60 minutes (the Stripe session gets the same expiry), which frees the place again. A customer retrying their own checkout is not locked out. |
+| Bundle checkout | A product whose *Bundle item* relations list other products is sold as a bundle: paying for it adds the bundle and every included product to the library on the same order, so a refund removes them all. The bundle can't be bought while an included product is unpublished or a sample, nor together with a product it already includes, nor as a subscription. The product page shows "Included in this bundle". |
+
+Files: NEW `backend/app/services/bundles.py`, `backend/migrations/versions/0004_totp_replay_guard.py`, `backend/tests/test_milestone6.py`;
+CHG `security.py`, `models.py`, routers `auth`/`commerce`/`store`, services `coupons`/`payments`, `tests/conftest.py` (test clock for 2FA codes),
+`tests/test_stage5.py`, product page and types in the frontend. Database: migration `0004` adds `users.mfa_last_step` (verified upgrade → downgrade → upgrade).
+
+Tests: **50 passed** (45 + 5 new). `tsc` and `next build` clean; product page with a bundle checked in the browser, 0 console errors (`docs/screenshots/21-bundle.png`).
+
 
 ## Stage 5 — completed features
 
@@ -45,18 +60,18 @@ Verified upgrade → downgrade → upgrade; the migrations-equal-models test pas
 
 1. **Not yet run against live services** (no credentials in this environment): Stripe (checkout, coupons, Billing, Tax, portal), SMTP and S3 are built to their documented APIs and tested with signed fake webhooks, an outbox and moto. Run one end-to-end test of each with your accounts (see `docs/LAUNCH.md`).
 2. **Your decisions are still needed**: country of registration and tax registrations; completed and lawyer-reviewed Terms, Refund and Privacy texts; real products (the 7 seeded products are SAMPLE data and must be archived — preflight fails while they are published).
-3. A 2FA code can be reused within its 30–90 s validity window.
-4. A discount code's redemption limit is enforced at checkout and counted at payment, so concurrent checkouts can exceed it by a few uses.
+3. ~~2FA code reuse~~ fixed in milestone 6.
+4. A discount code's limit can now be exceeded only by a payment method that completes more than an hour after checkout (rare delayed methods), or by one customer paying two of their own open checkouts.
 5. Refunds of subscription **renewals** must be done in the Stripe Dashboard; portal plan changes update status/period but not the stored price.
 6. Support search is keyword (PostgreSQL full-text), not semantic. The AI answer path is tested with a fake provider only.
 7. Single-server deployment: for high availability use managed PostgreSQL (point-in-time recovery), managed Redis and S3 + CDN; no load or penetration test has been run yet.
-8. Carried over: marketing-channel publishing integrations, visitor analytics, bundle checkout, affiliates, image generation/translation, automated market data feeds.
+8. Carried over: marketing-channel publishing integrations, visitor analytics, affiliates, image generation/translation, automated market data feeds.
 
 ## Next milestone (after launch)
 
 1. Live end-to-end test with your Stripe, SMTP, AI and S3 accounts; then go live following `docs/LAUNCH.md`.
 2. Load test and external penetration test; uptime alerting.
-3. Marketing-channel integrations (with approval), visitor analytics, bundles, affiliates.
+3. Marketing-channel integrations (with approval), visitor analytics, affiliates.
 
 ---
 

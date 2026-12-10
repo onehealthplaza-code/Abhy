@@ -133,3 +133,23 @@ class FakeProvider:
         self.calls += 1
         return AIResult(text=json.dumps(self.data), data=self.data, tokens_in=self.tokens[0],
                         tokens_out=self.tokens[1], model="fake-model", provider="fake")
+
+
+@pytest.fixture(autouse=True)
+def totp_clock(monkeypatch):
+    """Authenticator codes are accepted once (replay guard), so each `pyotp.TOTP(...).now()` in a test
+    moves a shared fake clock on by one 30-second step, like a person waiting for the next code."""
+    import pyotp
+    from datetime import datetime, timedelta, timezone
+
+    from app import security
+
+    clock = {"t": datetime.now(timezone.utc)}
+
+    def fresh(self):
+        clock["t"] += timedelta(seconds=30)
+        return self.at(clock["t"])
+
+    monkeypatch.setattr(pyotp.TOTP, "now", fresh)
+    monkeypatch.setattr(security, "_now", lambda: clock["t"])
+    return clock

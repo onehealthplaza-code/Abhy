@@ -18,7 +18,7 @@ from ..models import (
 )
 from ..security import RateLimiter, client_ip, get_current_user, get_optional_user
 from ..services import email as mail
-from ..services import support
+from ..services import bundles, support
 from ..serializers import category_out, product_card, product_public
 from ..services.storage import StorageError, get_storage
 
@@ -168,7 +168,10 @@ def product_detail(slug: str, db: Session = Depends(get_db)):
         related += list(db.scalars(_published().where(Product.category_id == p.category_id, Product.id != p.id,
                                                       Product.id.not_in(rel_ids or [0])).limit(4 - len(related))))
     kinds = dict(rel)
-    data["related"] = [{**c, "relation": kinds.get(c["id"], "related")} for c in _cards(db, related)]
+    data["related"] = [{**c, "relation": kinds.get(c["id"], "related")} for c in _cards(db, related)
+                       if kinds.get(c["id"]) != "bundle_item"]
+    included = [x for x in bundles.included_products(db, p.id) if x.stage == Stage.published]
+    data["bundle_items"] = _cards(db, included)
     return data
 
 

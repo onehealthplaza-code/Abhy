@@ -19,7 +19,7 @@ from ..models import (
 )
 from ..security import COOKIE_NAME, RateLimiter, client_ip, create_token, decode_token, get_current_user, verify_password
 from ..serializers import file_out, order_out, product_card, ticket_out
-from ..services import coupons, privacy
+from ..services import bundles, coupons, privacy
 from ..services import email as mail
 from ..services.payments import (
     ACCESS_STATUSES, PaymentsNotConfigured, PaymentVerificationError, RetryLater, get_gateway, process_event_detailed,
@@ -57,6 +57,7 @@ def checkout(body: CheckoutIn, request: Request, user: User = Depends(get_curren
                   country=(body.country or user.country or None), campaign_code=body.campaign_code,
                   payment_provider=gateway.name, discount_cents=0)
     seen_products: set[int] = set()
+    bundle_of: dict[int, str] = {}  # included product id -> bundle title
     interval: str | None = None
     currencies = set()
     for oid in ids:
@@ -80,11 +81,20 @@ def checkout(body: CheckoutIn, request: Request, user: User = Depends(get_curren
                                                     Subscription.status.in_(ACCESS_STATUSES))):
                 raise HTTPException(409, f"You already subscribe to {product.title}")
             interval = po.billing_interval
+        try:
+            included = bundles.check_purchasable(db, product)
+        except bundles.BundleError as exc:
+            raise HTTPException(400, str(exc))
+        if included and po.billing_interval:
+            raise HTTPException(400, "Bundles are sold as one-time purchases")
+        bundle_of.update({p.id: product.title for p in included})
         seen_products.add(product.id)
         currencies.add(po.currency)
         order.items.append(OrderItem(product_id=product.id, price_option_id=po.id,
                                      title=f"{product.title} — {po.name}", license_type=po.license_type,
                                      unit_price_cents=po.effective_price_cents(), quantity=1))
+    for pid in seen_products & bundle_of.keys():
+        raise HTTPException(400, f"{db.get(Product, pid).title} is already included in {bundle_of[pid]}; remove one of them")
     if len(currencies) != 1:
         raise HTTPException(400, "All items in one order must use the same currency")
     order.currency = currencies.pop()
@@ -93,7 +103,8 @@ def checkout(body: CheckoutIn, request: Request, user: User = Depends(get_curren
         if interval:
             raise HTTPException(400, "Codes apply to one-time purchases, not subscriptions")
         try:
-            coupon, order.discount_cents = coupons.discount_for(db, body.coupon_code, order.subtotal_cents, order.currency)
+            coupon, order.discount_cents = coupons.discount_for(db, body.coupon_code, order.subtotal_cents, order.currency,
+                                                                  reserve=True, customer_id=user.id)
         except coupons.CouponError as exc:
             raise HTTPException(400, str(exc))
         order.coupon_code = coupon.code

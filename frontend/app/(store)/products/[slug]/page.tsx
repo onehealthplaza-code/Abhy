@@ -79,6 +79,9 @@ export default async function ProductPage({ params }: { params: Params }) {
         </div>
         <aside className="lg:sticky lg:top-24 lg:self-start"><div className="rounded-2xl border border-line p-6 shadow-sm"><BuyBox p={p} /></div></aside>
       </div>
+      {(p.bundle_items?.length ?? 0) > 0 && <section className="mt-16"><h2 className="font-display text-2xl font-semibold">Included in this bundle</h2>
+        <p className="mb-6 mt-1 text-sm text-ink-2">Buying this bundle adds all {p.bundle_items!.length} products below to your library once payment is confirmed.</p>
+        <div className="grid grid-cols-2 gap-5 sm:grid-cols-4">{p.bundle_items!.map((r) => <ProductCard key={r.id} p={r} />)}</div></section>}
       {p.related.length > 0 && <section className="mt-16"><h2 className="mb-6 font-display text-2xl font-semibold">You may also like</h2>
         <div className="grid grid-cols-2 gap-5 sm:grid-cols-4">{p.related.map((r) => <ProductCard key={r.id} p={r} />)}</div></section>}
     </div>

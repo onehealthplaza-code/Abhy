@@ -46,7 +46,7 @@ Follow `docs/LAUNCH.md` — it lists what only the business can provide (legal e
 ## Tests
 
 ```bash
-cd backend && python -m pytest -q        # 45 tests, needs the nexora_test database (the migration test also creates and drops nexora_migcheck)
+cd backend && python -m pytest -q        # 50 tests, needs the nexora_test database (the migration test also creates and drops nexora_migcheck)
 cd frontend && npm run typecheck && npm run build
 ```
 
