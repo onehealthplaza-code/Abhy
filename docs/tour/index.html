@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEXORA AI project tour</title>
+<meta name="claude:search" content="A visual tour of the NEXORA AI platform: a digital-product factory with an internal Command Center and a public marketplace. Browse real screenshots of the store, executive dashboard, AI agents, finance and security screens, see what each module does, the build status by stage, and what is still needed to go live. Looks like an engineering datasheet with a cobalt title strip and a screenshot viewer.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a product tour for the owner and anyone they show it to
+   IDEA an engineering datasheet for a software product: title strip, exact panels, spec rows
+   PICTURE a large screenshot viewer of the real running app, grouped by area
+   COLOUR white ground, cobalt #1240e0 strip, black ink, pale #eef2ff zones; night #0a0d18
+   TYPE Space Grotesk 600 + Inter
+   LAYOUT strip with title and links; viewer full width under it; then spec panels in a grid; phone stacks */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0b0d12,#e8ebf5);--mute:light-dark(#4b5163,#a3abc2);--zone:light-dark(#eef2ff,#121833);--line:light-dark(#d7ddf0,#263056);--co:#1240e0;--co2:light-dark(#1240e0,#7d9bff);--ok:light-dark(#00804f,#3fd59a);--warn:light-dark(#a35a00,#ffb44d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:20px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;letter-spacing:-.02em;line-height:1.05;margin:0}
+a{color:var(--co2)}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.strip{background:var(--co);color:#fff;padding:clamp(22px,3vw,36px) max(5vw,16px)}
+.strip .wrap{display:flex;flex-wrap:wrap;gap:18px 32px;align-items:end;justify-content:space-between}
+.strip h1{font-size:clamp(32px,5vw,52px);text-wrap:balance}
+.strip p{margin:10px 0 0;max-width:62ch;color:#dfe6ff}
+.links{display:flex;flex-wrap:wrap;gap:10px}
+.btn{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;border-radius:6px;font-weight:600;text-decoration:none;white-space:nowrap}
+.btn.solid{background:#fff;color:var(--co)}
+.btn.ghost{border:1.5px solid #fff;color:#fff}
+.btn:focus-visible,.tab:focus-visible,.nav:focus-visible{outline:3px solid #ffb400;outline-offset:2px}
+.viewer{background:var(--zone);border-bottom:1px solid var(--line)}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.tab{min-height:44px;padding:0 16px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;font:600 15px Inter,sans-serif;cursor:pointer}
+.tab[aria-selected=true]{background:var(--co);border-color:var(--co);color:#fff}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px;align-items:start}
+.track{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;border:1px solid var(--line);border-radius:8px;background:var(--bg);scrollbar-width:none}
+.track::-webkit-scrollbar{display:none}
+.shot{flex:0 0 100%;scroll-snap-align:start;margin:0}
+.shot img{display:block;width:100%;height:auto;aspect-ratio:1200/750}
+.side{display:flex;flex-direction:column;gap:12px}
+.side h2{font-size:28px}
+.side p{margin:0;color:var(--mute)}
+.count{font:600 14px Inter,sans-serif;color:var(--mute);font-variant-numeric:tabular-nums}
+.navrow{display:flex;gap:10px}
+.nav{width:48px;height:44px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;font-size:20px;cursor:pointer}
+.thumbs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.thumbs button{padding:0;border:2px solid transparent;border-radius:4px;background:none;cursor:pointer;line-height:0}
+.thumbs button[aria-current=true]{border-color:var(--co2)}
+.thumbs img{width:100%;border-radius:2px}
+.note{font-size:13px;color:var(--mute);margin-top:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.cell{background:var(--bg);padding:18px 20px}
+.cell h3{font-size:18px;margin-bottom:6px}
+.cell p{margin:0;color:var(--mute);font-size:15px}
+.sec{display:grid;grid-template-columns:260px minmax(0,1fr);gap:24px 40px;margin-top:clamp(36px,5vw,64px)}
+.sec>h2{font-size:clamp(26px,3vw,34px);text-wrap:balance}
+.sec>h2 small{display:block;font:400 15px/1.5 Inter,sans-serif;letter-spacing:0;color:var(--mute);margin-top:10px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:11px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:600;color:var(--mute);font-size:14px}
+.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:13px;font-weight:600;white-space:nowrap}
+.done{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
+.need{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(9em,1fr));gap:12px;margin-bottom:18px}
+.fig1{background:var(--zone);border-radius:8px;padding:14px 16px}
+.fig1 b{display:block;font:700 clamp(26px,3vw,34px)/1.1 "Space Grotesk",sans-serif;color:var(--co2)}
+.fig1 span{font-size:14px;color:var(--mute)}
+ol.todo{margin:0;padding-left:22px}
+ol.todo li{padding:6px 0;border-bottom:1px solid var(--line)}
+code{font-size:14px;background:var(--zone);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+footer{border-top:1px solid var(--line);color:var(--mute);font-size:14px}
+@media(max-width:900px){.stage{grid-template-columns:minmax(0,1fr)}.thumbs{grid-template-columns:repeat(6,minmax(0,1fr))}.sec{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.thumbs{grid-template-columns:repeat(4,minmax(0,1fr))}table{font-size:13px}th,td{padding:8px 5px}}
+@media(prefers-reduced-motion:no-preference){.track{scroll-behavior:smooth}}
+</style>
+</head>
+<body>
+<header class="strip">
+  <div class="wrap">
+    <div>
+      <h1>NEXORA AI project tour</h1>
+      <p>An AI digital-product factory and global marketplace: a private Command Center where products are researched, produced and approved, and a public store that sells and delivers them.</p>
+    </div>
+    <div class="links">
+      <a class="btn solid" href="https://github.com/onehealthplaza-code/Abhy">Open on GitHub</a>
+      <a class="btn ghost" href="https://github.com/onehealthplaza-code/Abhy/blob/main/docs/LAUNCH.md">Go-live checklist</a>
+    </div>
+  </div>
+</header>
+
+<section class="band viewer" aria-label="Screenshots">
+  <div class="wrap">
+    <div class="tabs" role="tablist" id="tabs"></div>
+    <div class="stage">
+      <div class="track" id="track" tabindex="0" aria-label="Screenshot viewer, use left and right arrow keys"></div>
+      <div class="side">
+        <span class="count" id="count"></span>
+        <h2 id="cap"></h2>
+        <p id="desc"></p>
+        <div class="navrow"><button class="nav" id="prev" aria-label="Previous screenshot">←</button><button class="nav" id="next" aria-label="Next screenshot">→</button></div>
+        <div class="thumbs" id="thumbs"></div>
+      </div>
+    </div>
+    <p class="note">Screenshots from the running development build, 10 December 2026. Figures in them are clearly labelled SAMPLE demonstration data, not business results.</p>
+  </div>
+</section>
+
+<main class="band">
+  <div class="wrap">
+    <div class="sec" style="margin-top:0">
+      <h2>Twelve modules, one system<small>Every module is built and covered by tests. AI agents draft; people approve.</small></h2>
+      <div class="grid" id="mods"></div>
+    </div>
+
+    <div class="sec">
+      <h2>Built in five stages<small>Code, tests and deployment are complete. Going live needs your accounts.</small></h2>
+      <div>
+        <div class="figs">
+          <div class="fig1"><b>45 / 45</b><span>automated tests pass</span></div>
+          <div class="fig1"><b>0</b><span>known dependency vulnerabilities</span></div>
+          <div class="fig1"><b>0</b><span>browser errors on every page</span></div>
+          <div class="fig1"><b>3</b><span>database migrations</span></div>
+        </div>
+        <div class="scroll"><table>
+          <thead><tr><th>Stage</th><th>Scope</th><th>State</th></tr></thead>
+          <tbody id="stages"></tbody>
+        </table></div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h2>Before the store opens<small>The software refuses to start in production until these are in place.</small></h2>
+      <ol class="todo">
+        <li>A domain and a server with Docker installed</li>
+        <li>Country of registration and tax registrations in Stripe Tax</li>
+        <li>Live Stripe account: webhook, customer portal</li>
+        <li>An email service (SMTP) with SPF and DKIM on your domain</li>
+        <li>Terms, Refund and Privacy texts completed and reviewed by a lawyer</li>
+        <li>Your real products; the 7 sample products archived</li>
+        <li>Optional: OpenAI key for AI features, S3 bucket, Sentry</li>
+      </ol>
+    </div>
+
+    <div class="sec">
+      <h2>Run it<small>On a server, one command after filling in <code>.env</code>.</small></h2>
+      <div>
+        <p style="margin-top:0">Production, with automatic HTTPS: <code>docker compose -f docker-compose.prod.yml up -d --build</code>, then <code>scripts/preflight.sh</code> to check everything.</p>
+        <p>On your own computer: install Docker Desktop, download the repository and run <code>docker compose up -d --build</code>, then open <code>http://localhost:3000</code> for the store and <code>/admin</code> for the Command Center.</p>
+        <p>Stack: Next.js 15, React 19, Tailwind 4, FastAPI, PostgreSQL 16, Redis, Stripe, a model-agnostic AI provider, Docker and GitHub Actions.</p>
+      </div>
+    </div>
+  </div>
+</main>
+<footer class="band"><div class="wrap">NEXORA AI · source on <a href="https://github.com/onehealthplaza-code/Abhy">GitHub</a> · status report in <code>docs/STATUS.md</code></div></footer>
+
+<script>
+{
+const G=[
+ {n:"Marketplace",s:[
+  ["01-marketplace-home","Store home","The public catalog, with categories, search and featured products."],
+  ["02-product-page","Product page","Description, packages and licences, reviews, and a buy box. Files unlock only after Stripe confirms payment."],
+  ["20-cart-discount","Cart with a discount code","The discount is checked live and passed to Stripe, so the amount charged always matches the order."],
+  ["10-help-centre","Help centre","Published help pages and a support assistant that answers only from them and cites its sources."],
+  ["18-privacy","Your data","Customers download their data or delete their account themselves."]]},
+ {n:"Command Center",s:[
+  ["03-ceo-command-center","Executive Command Center","Revenue, profit, orders and conversion computed from recorded transactions, with alerts."],
+  ["04-executive-assistant","Executive assistant","Answers business questions from database queries, so it cannot invent figures."],
+  ["05-intelligence","Market intelligence","Opportunities scored by demand, competition and fit, ready to send to the factory."],
+  ["05-factory","Product factory","Each product moves through eleven stages, from idea to published."],
+  ["06-product-workspace","Product workspace","Eight workspaces per product: brief, content, assets, pricing, files, listing, QA and approval."],
+  ["05-agents","AI agents","Twelve agents with budgets and daily limits. They draft; people approve."],
+  ["05-finance","Finance","Revenue, refunds, tax collected, discounts and recurring revenue (MRR)."],
+  ["19-discount-codes","Discount codes","Percent or fixed amount, dates, minimum order and a usage limit, all audited."]]},
+ {n:"Security & operations",s:[
+  ["13-integrations","Integrations & readiness","Shows which services are connected and exactly what still blocks a production start."],
+  ["14-email-outbox","Email outbox","Every email recorded as sent, failed or not configured. The system never claims an email went out when it didn't."],
+  ["15-jobs","Scheduled jobs","Cart recovery, stale-order expiry and data-retention runs, each one logged."],
+  ["16-help-editor","Help page editor","Policy pages with template blanks cannot be published until they are completed."]]}
+];
+const M=[
+ ["Executive dashboard","KPIs, alerts and an assistant that answers from real queries."],
+ ["Market intelligence","Score opportunities and send the best to production."],
+ ["Product factory","Eleven stages and eight workspaces per product."],
+ ["Content studio","AI drafts for listings, emails and posts, reviewed by people."],
+ ["Brand & catalog","Brands, categories, packages, licences and versions."],
+ ["Marketplace","Store, cart, Stripe checkout, library and protected downloads."],
+ ["Marketing","Campaigns, newsletter with double opt-in, discount codes."],
+ ["CRM & support","Customers, tickets, refunds and a help centre."],
+ ["Finance & BI","Revenue, profit, tax, refunds and MRR from recorded data."],
+ ["AI agents","Twelve agents with budgets, limits and human approval."],
+ ["Calendar","Launches, campaigns and deadlines in one place."],
+ ["Governance","Roles, two-factor login, audit log, policies and jobs."]];
+const S=[
+ ["1","Architecture, requirements, data model, roles, design","done"],
+ ["2","MVP: auth, dashboard, factory, store, checkout, secure delivery","done"],
+ ["3","End-to-end tests: idea to payment to download to refund","done"],
+ ["4","Marketing, CRM, finance, agents; 2FA, email, subscriptions, tax","done"],
+ ["5","Production: HTTPS deploy, go-live checks, data rights, CI images","done"],
+ ["Go-live","Your domain, Stripe live keys, email, legal texts, real products","need"]];
+const $=id=>document.getElementById(id);
+const esc=t=>String(t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+$("mods").innerHTML=M.map(m=>`<div class="cell"><h3>${esc(m[0])}</h3><p>${esc(m[1])}</p></div>`).join("");
+$("stages").innerHTML=S.map(s=>`<tr><td><b>${esc(s[0])}</b></td><td>${esc(s[1])}</td><td><span class="pill ${s[2]}">${s[2]=="done"?"Done":"Needs you"}</span></td></tr>`).join("");
+let g=0,i=0;
+const track=$("track");
+function show(gi){
+  g=gi;i=0;
+  $("tabs").innerHTML=G.map((x,k)=>`<button class="tab" role="tab" aria-selected="${k==g}" data-k="${k}">${esc(x.n)}</button>`).join("");
+  track.innerHTML=G[g].s.map(s=>`<figure class="shot"><img src="img/${s[0]}.webp" alt="${esc(s[1])}" loading="lazy" width="1200" height="750"></figure>`).join("");
+  $("thumbs").innerHTML=G[g].s.map((s,k)=>`<button data-k="${k}" aria-label="${esc(s[1])}"><img src="img/${s[0]}.webp" alt=""></button>`).join("");
+  track.scrollLeft=0;meta();
+}
+function meta(){
+  const s=G[g].s[i];
+  $("cap").textContent=s[1];$("desc").textContent=s[2];
+  $("count").textContent=`${i+1} of ${G[g].s.length}`;
+  for(const b of $("thumbs").children)b.setAttribute("aria-current",b.dataset.k==i);
+}
+function go(k){const n=G[g].s.length;i=(k+n)%n;track.children[i].scrollIntoView({block:"nearest",inline:"start"});meta();}
+$("tabs").addEventListener("click",e=>{const b=e.target.closest(".tab");if(b)show(+b.dataset.k);});
+$("thumbs").addEventListener("click",e=>{const b=e.target.closest("button");if(b)go(+b.dataset.k);});
+$("prev").onclick=()=>go(i-1);$("next").onclick=()=>go(i+1);
+track.addEventListener("keydown",e=>{if(e.key=="ArrowRight"){e.preventDefault();go(i+1)}if(e.key=="ArrowLeft"){e.preventDefault();go(i-1)}});
+let t;track.addEventListener("scroll",()=>{clearTimeout(t);t=setTimeout(()=>{const k=Math.round(track.scrollLeft/track.clientWidth);if(k!=i&&k>=0&&k<G[g].s.length){i=k;meta();}},80);});
+show(0);
+}
+</script>
+</body>
+</html>
