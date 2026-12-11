@@ -55,6 +55,12 @@ Caddy volumes. Next.js fixes the `/api` proxy address at **build** time, so the 
 
 Development: `docker compose up -d --build` uses `docker-compose.yml` without TLS.
 
+Hosted demo/staging on Render: `render.yaml` (Blueprint) builds `deploy/render/Dockerfile`, a single container that runs the site on
+`$PORT`, the API on 127.0.0.1:8000 and the jobs loop (`deploy/render/start.sh`, which migrates and seeds first and exits if any
+process stops so Render restarts it). `NEXORA_ENV=staging`, so the production guard is not applied; session cookies are still
+`Secure` because the public address is HTTPS (`RENDER_EXTERNAL_URL`). To make it a live shop on Render, use paid plans, a persistent
+disk or S3 for files, set `NEXORA_ENV=production` and every value the production guard asks for.
+
 The API container applies database migrations (`alembic upgrade head`) on start. The `worker` service runs scheduled jobs every 15 minutes. To create a new migration after changing models: `cd backend && alembic revision --autogenerate -m "describe change"`, review it, and commit it.
 
 Behind your own load balancer instead of Caddy: only `web` (port 3000) needs to be public; `api` stays private because the web tier proxies `/api/*`, including the Stripe webhook.

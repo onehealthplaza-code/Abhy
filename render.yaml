@@ -1,0 +1,58 @@
+# Render Blueprint: a demo/staging deployment on Render's free plan.
+#   Deploy: https://render.com/deploy?repo=https://github.com/onehealthplaza-code/Abhy
+# One web service (site + API + jobs in one container, see deploy/render/Dockerfile), a PostgreSQL
+# database and a Key Value (Redis) instance. Free-plan limits: the site sleeps after 15 idle minutes,
+# the free database expires after 30 days, and uploaded files are lost on restart (no disk; use S3).
+# NEXORA_ENV stays "staging": checkout stays disabled until you add Stripe keys. For live sales follow
+# docs/LAUNCH.md (paid plans or your own server, NEXORA_ENV=production).
+services:
+  - type: web
+    name: nexora
+    runtime: docker
+    plan: free
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "10000"
+      - key: NEXORA_ENV
+        value: staging
+      - key: NEXORA_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: nexora-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: nexora-redis
+          property: connectionString
+      - key: REQUIRE_STAFF_MFA
+        value: "true"
+      - key: NEXORA_LOAD_DEMO        # "true" loads clearly labelled SAMPLE products and demo staff accounts
+        value: "true"
+      - key: NEXORA_CEO_EMAIL
+        sync: false
+      - key: NEXORA_CEO_PASSWORD     # choose a strong password; you sign in to /admin with it
+        sync: false
+      - key: NEXORA_DEMO_PASSWORD    # password for the demo staff accounts (admin|editor|...@nexora.example.com)
+        sync: false
+      - key: STRIPE_SECRET_KEY       # optional now; checkout is disabled until both Stripe values are set
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: OPENAI_API_KEY          # optional; AI features are disabled without it
+        sync: false
+
+  - type: keyvalue
+    name: nexora-redis
+    plan: free
+    ipAllowList: []                  # reachable only from your Render services
+
+databases:
+  - name: nexora-db
+    plan: free
+    databaseName: nexora
+    user: nexora

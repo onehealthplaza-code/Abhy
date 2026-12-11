@@ -1,0 +1,11 @@
+# Applies to builds whose context is the repository root (deploy/render/Dockerfile).
+**/node_modules
+**/.next
+**/__pycache__
+**/.pytest_cache
+.git
+.env
+backups
+storage
+backend/storage
+docs

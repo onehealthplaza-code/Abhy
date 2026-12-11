@@ -47,7 +47,7 @@ def _session_response(response: Response, user: User) -> dict:
     token = create_access_token(user)
     s = get_settings()
     response.set_cookie(
-        COOKIE_NAME, token, httponly=True, secure=s.is_production, samesite="lax",
+        COOKIE_NAME, token, httponly=True, secure=s.secure_cookies, samesite="lax",
         max_age=s.access_token_minutes * 60, path="/",
     )
     return {**session_payload(user), "access_token": token}

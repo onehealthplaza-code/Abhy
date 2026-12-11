@@ -3,6 +3,9 @@
 Work through this list in order. Steps marked **(you)** need an account, a decision or a legal text that only the business can provide;
 the software cannot complete them for you. `scripts/preflight.sh` checks most technical items automatically and must end with no `FAIL`.
 
+> Just want a link to show people first? Use the **Deploy to Render** button in `README.md`: a free demo site with sample data,
+> no payments. Everything below is for the real shop.
+
 ## 1. Accounts and decisions (you)
 
 - [ ] **Legal entity and country of registration** — decides which tax registrations, consumer-law terms and privacy law apply.

@@ -32,6 +32,16 @@ Sign in at `/account/login` with `ceo@nexora.example.com` (or `NEXORA_CEO_EMAIL`
 
 Without Stripe, AI, SMTP and S3 settings the platform runs, but checkout and AI generation are clearly disabled and emails are recorded in the outbox as "not configured". See `docs/OPERATIONS.md` to connect them.
 
+## Put it online in a few clicks (free demo on Render)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/onehealthplaza-code/Abhy)
+
+Click the button, sign in to Render with GitHub, fill in the owner e-mail and passwords it asks for, and press **Apply**. After the
+first build (about 10 minutes) the site is at `https://nexora-….onrender.com` (store) and `…/admin` (Command Center). It uses
+`render.yaml`: one free web service, a free PostgreSQL database and a free Redis. It is a **demo/staging site**: it loads clearly
+labelled SAMPLE products, checkout stays disabled until you add Stripe keys, it sleeps after 15 idle minutes, the free database
+expires after 30 days and uploaded files do not survive a restart. For real sales follow `docs/LAUNCH.md`.
+
 ## Deploy to production
 
 ```bash

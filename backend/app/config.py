@@ -12,13 +12,21 @@ def _env(name: str, default: str | None = None) -> str | None:
     return value if value not in (None, "") else default
 
 
+def _sqlalchemy_url(url: str) -> str:
+    """Hosting providers hand out postgres:// or postgresql:// URLs; the app uses the psycopg 3 driver."""
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
 @dataclass(frozen=True)
 class Settings:
     env: str = field(default_factory=lambda: _env("NEXORA_ENV", "development"))
     database_url: str = field(
-        default_factory=lambda: _env(
+        default_factory=lambda: _sqlalchemy_url(_env(
             "DATABASE_URL", "postgresql+psycopg://nexora:nexora@localhost:5432/nexora"
-        )
+        ))
     )
     secret_key: str = field(default_factory=lambda: _env("NEXORA_SECRET_KEY", "dev-insecure-change-me"))
     access_token_minutes: int = field(default_factory=lambda: int(_env("ACCESS_TOKEN_MINUTES", "720")))
@@ -27,7 +35,9 @@ class Settings:
         default_factory=lambda: Path(_env("STORAGE_DIR", str(Path(__file__).resolve().parents[2] / "storage")))
     )
     max_upload_mb: int = field(default_factory=lambda: int(_env("MAX_UPLOAD_MB", "200")))
-    public_base_url: str = field(default_factory=lambda: _env("PUBLIC_BASE_URL", "http://localhost:3000"))
+    # RENDER_EXTERNAL_URL is set by Render on web services (see render.yaml)
+    public_base_url: str = field(default_factory=lambda: _env("PUBLIC_BASE_URL", "")
+                                 or _env("RENDER_EXTERNAL_URL", "") or "http://localhost:3000")
     base_currency: str = field(default_factory=lambda: _env("BASE_CURRENCY", "USD"))
     cors_origins: list[str] = field(
         default_factory=lambda: (_env("CORS_ORIGINS", "http://localhost:3000") or "").split(",")
@@ -79,6 +89,10 @@ class Settings:
     @property
     def is_production(self) -> bool:
         return self.env == "production"
+
+    @property
+    def secure_cookies(self) -> bool:
+        return self.is_production or self.public_base_url.startswith("https://")
 
     @property
     def payments_configured(self) -> bool:
